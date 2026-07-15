@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.15)
+
+set(CMAKE_TOOLCHAIN_FILE "C:/vcpkg/scripts/buildsystems/vcpkg.cmake" CACHE STRING "" FORCE)
+
+project(LensTranslate VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(imgui CONFIG REQUIRED)
+find_package(OpenCV REQUIRED)
+
+include_directories(include)
+
+add_executable(LensTranslate 
+src/main.cpp
+src/Capture/DXGICapturer.cpp
+src/UI/OverlayWindow.cpp
+)
+
+target_link_libraries(LensTranslate PRIVATE 
+    imgui::imgui 
+    ${OpenCV_LIBS}
+    d3d11
+    d3dcompiler
+    dwmapi
+)

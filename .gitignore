@@ -1,0 +1,16 @@
+/build/
+/out/
+CMakeCache.txt
+CMakeFiles/
+CMakeSettings.json
+cmake_install.cmake
+
+/.vscode/
+
+/_deps/
+
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.log
