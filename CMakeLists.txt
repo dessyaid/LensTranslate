@@ -16,6 +16,7 @@ add_executable(LensTranslate
 src/main.cpp
 src/Capture/DXGICapturer.cpp
 src/UI/OverlayWindow.cpp
+src/UI/TextureUtils.cpp
 )
 
 target_link_libraries(LensTranslate PRIVATE 

@@ -3,6 +3,7 @@
 
 #include "UI/OverlayWindow.h"
 #include "Capture/DXGICapturer.h"
+#include "UI/TextureUtils.h"
 
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
     OverlayWindow window;
@@ -18,6 +19,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         }
 
     cv::Mat currentFrame;
+    ID3D11ShaderResourceView* screenTextureSRV = nullptr;
+    int texWidth = 0, texHeight = 0;
 
         while (window.Update()) {
 
@@ -26,6 +29,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             //Screen capture
             if (capturer.AcquireNextFrame(currentFrame)) {
 
+                TextureUtils::LoadTextureFromMat(window.GetDevice(), currentFrame, &screenTextureSRV, texWidth, texHeight);
+
             }
 
         ImGuiIO io = ImGui::GetIO();
@@ -33,17 +38,26 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         ImGui::SetNextWindowSize(io.DisplaySize);
 
         ImGui::Begin("Lens", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoResize);
-        ImGui::Text("Pipeline: ACTIVE");
+        ImGui::Text("Pipeline Stage 1: DXGI Screen Capture Preview");
 
-        if (!currentFrame.empty()) {
-            ImGui::Text("Screen captured: %d x %d px", currentFrame.cols, currentFrame.rows);
+        if (screenTextureSRV) {
+            float previewWidth = 1600.0f;
+            float aspectRatio = static_cast<float>(texHeight) / static_cast<float>(texWidth);
+            float previewHeight = previewWidth * aspectRatio;
+
+            ImGui::Image ((void*)screenTextureSRV, ImVec2(previewWidth, previewHeight));
+
         } else {
-            ImGui::Text("Screen captured: WAITING FOR FRAME...");
+            ImGui::Text("Waiting for display texture...");
         }
 
         ImGui::End();
 
         window.EndFrame();
+    }
+
+    if(screenTextureSRV) {
+        screenTextureSRV->Release();
     }
 
     return 0;
