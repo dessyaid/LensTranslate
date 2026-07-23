@@ -1,3 +1,6 @@
+#include <dwmapi.h>
+#pragma comment(lib, "dwnapi.lib")
+
 #include "UI/OverlayWindow.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_dx11.h"
@@ -15,11 +18,17 @@ OverlayWindow::~OverlayWindow() {
 }
 
 bool OverlayWindow::Initialize(HINSTANCE hInstance, int width, int height) {
-    m_WindowClass = { sizeof(WNDCLASSEX), CS_CLASSDC, WndProc, 0L, 0L, GetModuleHandle(NULL), NULL, NULL, NULL, NULL, _T("OverlayWindowClass"), NULL};
+    m_WindowClass = { sizeof(WNDCLASSEX), CS_CLASSDC, WndProc, 0L, 0L, GetModuleHandle(NULL), NULL, NULL, (HBRUSH)GetStockObject(BLACK_BRUSH), NULL, _T("OverlayWindowClass"), NULL};
     RegisterClassEx(&m_WindowClass);
 
-    m_hWnd = CreateWindow(m_WindowClass.lpszClassName, _T("Lens Translator Overlay"),
-    WS_POPUP, 100, 100, width, height, NULL, NULL, m_WindowClass.hInstance, NULL);
+    m_hWnd = CreateWindowEx(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT, m_WindowClass.lpszClassName, _T("Lens Translate Overlay"), 
+    WS_POPUP, 0, 0, width, height, NULL, NULL, m_WindowClass.hInstance, NULL);
+
+    MARGINS margins = {-1, -1, -1, -1};
+    DwmExtendFrameIntoClientArea(m_hWnd, &margins);
+
+    SetLayeredWindowAttributes(m_hWnd, RGB(0,0,0), 0, LWA_COLORKEY);
+    SetWindowDisplayAffinity(m_hWnd, WDA_EXCLUDEFROMCAPTURE);
 
     if (!CreateDeviceD3D()) {
         Shutdown();
@@ -55,12 +64,45 @@ void OverlayWindow::BeginFrame() {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
+
+    static bool isEditMode = true;
+    static bool KeyPressed = false;
+
+    //Button Choose
+    if (GetAsyncKeyState(VK_F2) & 0x8000) {
+        if(!KeyPressed) {
+            isEditMode = !isEditMode;
+            KeyPressed = true;
+        }
+    } else {
+        KeyPressed = false;
+    }
+
+    LONG_PTR exStyle = GetWindowLongPtr(m_hWnd, GWL_EXSTYLE);
+    if (isEditMode) {
+        if (exStyle & WS_EX_TRANSPARENT) {
+            SetWindowLongPtr(m_hWnd, GWL_EXSTYLE, exStyle & ~WS_EX_TRANSPARENT);
+        }
+    } else {
+        if (!(exStyle & WS_EX_TRANSPARENT)) {
+            SetWindowLongPtr(m_hWnd, GWL_EXSTYLE, exStyle | WS_EX_TRANSPARENT);
+        }
+    }
+
+    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
+    ImGui::Begin("Overlay Status", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+    if (isEditMode) {
+        ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.0f, 1.0f), "[Key] EDIT MODE: Active");
+    } else {
+        ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "[Key] WORK MODE: Active");
+    }
+    ImGui::End();
 }
 
 void OverlayWindow::EndFrame() {
     ImGui::Render();
 
-    const float clear_color_with_alpha[4] = {0.45f, 0.55f, 0.60f, 1.00f};
+    const float clear_color_with_alpha[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     m_pd3dDeviceContext->OMSetRenderTargets(1, &m_mainRenderTargetView, NULL);
     m_pd3dDeviceContext->ClearRenderTargetView(m_mainRenderTargetView, clear_color_with_alpha);
 
