@@ -4,7 +4,9 @@
 #include "UI/OverlayWindow.h"
 #include "Capture/DXGICapturer.h"
 #include "UI/TextureUtils.h"
+#include "CV/BackgroundReconstructor.h"
 
+__attribute__((force_align_arg_pointer))
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
 
     //Screen XY
@@ -65,6 +67,11 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                     
                     cv::Mat croppedFrame = currentFrame(roi);
 
+                    cv::Mat textMask, cleanBackground;
+                    
+                    //Reconstructor test
+                    //BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground);
+                    //TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &screenTextureSRV, texWidth, texHeight);
                     TextureUtils::LoadTextureFromMat(window.GetDevice(), croppedFrame, &screenTextureSRV, texWidth, texHeight);
                 }
             }
