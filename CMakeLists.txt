@@ -12,11 +12,12 @@ find_package(OpenCV REQUIRED)
 
 include_directories(include)
 
-add_executable(LensTranslate 
+add_executable(LensTranslate WIN32
 src/main.cpp
 src/Capture/DXGICapturer.cpp
 src/UI/OverlayWindow.cpp
 src/UI/TextureUtils.cpp
+src/CV/BackgroundReconstructor.cpp
 )
 
 target_link_libraries(LensTranslate PRIVATE 

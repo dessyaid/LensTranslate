@@ -1,5 +1,5 @@
 #include <dwmapi.h>
-#pragma comment(lib, "dwnapi.lib")
+#pragma comment(lib, "dwmapi.lib")
 
 #include "UI/OverlayWindow.h"
 #include "imgui_impl_dx11.h"
