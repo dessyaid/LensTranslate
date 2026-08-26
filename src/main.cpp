@@ -1,10 +1,13 @@
 #include <windows.h>
 #include <iostream>
+#include <memory>
+#include <chrono>
 
 #include "UI/OverlayWindow.h"
 #include "Capture/DXGICapturer.h"
 #include "UI/TextureUtils.h"
 #include "CV/BackgroundReconstructor.h"
+#include "CV/TesseractDetector.h"
 
 #if defined(__GNUC__)
 __attribute__((force_align_arg_pointer))
@@ -32,6 +35,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     int texWidth = 0, texHeight = 0;
     ImVec2 capturePos(100, 100);
     ImVec2 captureSize(400, 200);
+
+    // English test
+    std::unique_ptr<ITextDetector> textDetector = std::make_unique<TesseractDetector>("D:/another/LensTranslate/build/Debug/tessdata", "eng");
 
         while (window.Update()) {
 
@@ -69,16 +75,41 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                     
                     cv::Mat croppedFrame = currentFrame(roi).clone();
 
-                    cv::Mat textMask, cleanBackground;
+                    std::vector<cv::Rect> textBoxes = textDetector->DetectText(croppedFrame);
+
+                    // // Static frame state
+                    // static auto lastOcrTime = std::chrono::steady_clock::now();
+                    // static std::vector<cv::Rect> cachedTextBoxes;
+
+                    // auto now = std::chrono::steady_clock::now();
+                    // auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now -lastOcrTime).count();
+
+                    // // Delay 500 ms
+                    // if (elapsedMs > 50000) {
+                    //     cachedTextBoxes = textDetector->DetectText(croppedFrame);
+                    //     lastOcrTime = now;
+                    // }
+
+                    for (const auto& box : textBoxes) {
+                        cv::Rect safeBox = box & cv::Rect(0,0, croppedFrame.cols, croppedFrame.rows);
+                        
+                        if (safeBox.width > 0 && safeBox.height > 0 ) {
+                            cv::rectangle(croppedFrame, box, cv::Scalar(0, 255, 0, 255), 2);
+                        }
+                            
+                    }
                     
-                    //Reconstructor test
-                    BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground);
-                    TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &screenTextureSRV, texWidth, texHeight);
+                    TextureUtils::LoadTextureFromMat(window.GetDevice(), croppedFrame, &screenTextureSRV, texWidth, texHeight);
+                    // cv::Mat textMask, cleanBackground;
+                    
+                    // //Reconstructor test
+                    // BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground);
+                    // TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &screenTextureSRV, texWidth, texHeight);
                 }
             }
         
         ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::Text("Pipeline Stage 2: Fragment Capture");
+        ImGui::Text("Pipeline Stage 3: OCR");
 
         if (screenTextureSRV) {
             ImGui::Text("Source Frame: %d x %d px", texWidth, texHeight);

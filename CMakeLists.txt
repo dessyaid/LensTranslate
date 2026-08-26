@@ -9,6 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(imgui CONFIG REQUIRED)
 find_package(OpenCV REQUIRED)
+find_package(Tesseract CONFIG REQUIRED)
 
 include_directories(include)
 
@@ -18,6 +19,7 @@ src/Capture/DXGICapturer.cpp
 src/UI/OverlayWindow.cpp
 src/UI/TextureUtils.cpp
 src/CV/BackgroundReconstructor.cpp
+src/CV/TesseractDetector.cpp
 )
 
 target_link_libraries(LensTranslate PRIVATE 
@@ -26,4 +28,5 @@ target_link_libraries(LensTranslate PRIVATE
     d3d11
     d3dcompiler
     dwmapi
+    Tesseract::libtesseract
 )
