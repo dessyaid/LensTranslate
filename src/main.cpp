@@ -6,7 +6,9 @@
 #include "UI/TextureUtils.h"
 #include "CV/BackgroundReconstructor.h"
 
+#if defined(__GNUC__)
 __attribute__((force_align_arg_pointer))
+#endif
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
 
     //Screen XY
@@ -65,14 +67,13 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                 if (rectW > 0 && rectH > 0 && !currentFrame.empty()) {
                     cv::Rect roi(rectX, rectY, rectW, rectH);
                     
-                    cv::Mat croppedFrame = currentFrame(roi);
+                    cv::Mat croppedFrame = currentFrame(roi).clone();
 
                     cv::Mat textMask, cleanBackground;
                     
                     //Reconstructor test
-                    //BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground);
-                    //TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &screenTextureSRV, texWidth, texHeight);
-                    TextureUtils::LoadTextureFromMat(window.GetDevice(), croppedFrame, &screenTextureSRV, texWidth, texHeight);
+                    BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground);
+                    TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &screenTextureSRV, texWidth, texHeight);
                 }
             }
         
