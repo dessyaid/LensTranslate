@@ -57,7 +57,7 @@ bool DXGICapturer::AcquireNextFrame(cv::Mat& outFrame) {
     ReleaseFrame(); //Next shot
 
     DXGI_OUTDUPL_FRAME_INFO frameInfo;
-    HRESULT hr = m_DeskDupl->AcquireNextFrame(100, &frameInfo, &m_DesktopResource);
+    HRESULT hr = m_DeskDupl->AcquireNextFrame(0, &frameInfo, &m_DesktopResource);
     
     if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
         return false; //Nothing new

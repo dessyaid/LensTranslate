@@ -199,9 +199,7 @@ LRESULT WINAPI OverlayWindow::WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
         break;
 
     case WM_NCHITTEST:
-        if (ImGui::GetCurrentContext() != NULL && ImGui::GetIO().WantCaptureMouse)
-            return HTCLIENT;
-        return HTCAPTION;
+        return HTCLIENT;
 
     case WM_DESTROY:
         PostQuitMessage(0);

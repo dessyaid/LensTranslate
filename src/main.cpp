@@ -2,6 +2,10 @@
 #include <iostream>
 #include <memory>
 #include <chrono>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
 
 #include "UI/OverlayWindow.h"
 #include "Capture/DXGICapturer.h"
@@ -29,41 +33,88 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             std::cerr << "[Failed] to initialize DXGI Capturer!" << std::endl;
             return -1;
         }
-
-    cv::Mat currentFrame;
-    ID3D11ShaderResourceView* screenTextureSRV = nullptr;
-    int texWidth = 0, texHeight = 0;
-    ImVec2 capturePos(100, 100);
-    ImVec2 captureSize(400, 200);
-
+        
+        cv::Mat currentFrame;
+        ID3D11ShaderResourceView* screenTextureSRV = nullptr;
+        int texWidth = 0, texHeight = 0;
+        ImVec2 capturePos(100, 100);
+        ImVec2 captureSize(400, 200);
+        
     // English test
     std::unique_ptr<ITextDetector> textDetector = std::make_unique<TesseractDetector>("D:/another/LensTranslate/build/Debug/tessdata", "eng");
 
+
+    std::mutex ocrMutex;
+    std::condition_variable ocrCV;
+    
+    cv::Mat latestOcrFrame;
+    std::vector<cv::Rect> latestTextBoxes;
+
+    bool hasNewOcrFrame = false;
+    std::atomic<bool> ocrRunning = true;
+
+    //worker
+    std::thread ocrThread([&]() {
+        while (ocrRunning) {
+            cv::Mat frame;
+
+            {
+                std::unique_lock<std::mutex> lock(ocrMutex);
+
+                ocrCV.wait(lock, [&]() {
+                    return hasNewOcrFrame || !ocrRunning;
+                });
+
+                if (!ocrRunning)
+                break;
+
+                frame = latestOcrFrame.clone();
+
+                hasNewOcrFrame = false;
+            }
+
+            if (frame.empty())
+            continue;
+
+            std::vector<cv::Rect> boxes = textDetector->DetectText(frame);
+            {
+                std::lock_guard<std::mutex> lock(ocrMutex);
+                latestTextBoxes = std::move(boxes);
+            }
+        }
+    });
+
+        //Main
         while (window.Update()) {
 
             window.BeginFrame();
             
-            //Screen capture
-            if (capturer.AcquireNextFrame(currentFrame)) {
+            //UI
 
-                ImGui::SetNextWindowPos(capturePos, ImGuiCond_FirstUseEver);
-                ImGui::SetNextWindowPos(captureSize, ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowPos(capturePos, ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowPos(captureSize, ImGuiCond_FirstUseEver);
 
-                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.2f));
-                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.2f));
 
-                ImGui::Begin("Lens", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
 
-                ImGui::Dummy(ImVec2(200.0f, 100.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
 
-                capturePos = ImGui::GetWindowPos();
-                captureSize = ImGui::GetWindowSize();
+            ImGui::Begin("Lens", nullptr, ImGuiWindowFlags_NoSavedSettings);
 
-                ImGui::End();
+            ImGui::Dummy(ImVec2(200.0f, 100.0f));
 
-                ImGui::PopStyleVar();
-                ImGui::PopStyleColor(2);
+            capturePos = ImGui::GetWindowPos();
+            captureSize = ImGui::GetWindowSize();
+
+            ImGui::End();
+
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(2);
+
+            //Screen Capture
+
+            if(capturer.AcquireNextFrame(currentFrame)) {
 
                 int rectX = std::max(0, static_cast<int>(capturePos.x));
                 int rectY = std::max(0, static_cast<int>(capturePos.y));
@@ -72,41 +123,44 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
                 if (rectW > 0 && rectH > 0 && !currentFrame.empty()) {
                     cv::Rect roi(rectX, rectY, rectW, rectH);
-                    
+                        
                     cv::Mat croppedFrame = currentFrame(roi).clone();
 
-                    std::vector<cv::Rect> textBoxes = textDetector->DetectText(croppedFrame);
+                    {
+                        std::lock_guard<std::mutex> lock(ocrMutex);
 
-                    // // Static frame state
-                    // static auto lastOcrTime = std::chrono::steady_clock::now();
-                    // static std::vector<cv::Rect> cachedTextBoxes;
+                        if (!hasNewOcrFrame) {
+                            latestOcrFrame = croppedFrame.clone();
+                            hasNewOcrFrame = true;
 
-                    // auto now = std::chrono::steady_clock::now();
-                    // auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now -lastOcrTime).count();
+                            ocrCV.notify_one();
+                        }
+                    }
 
-                    // // Delay 500 ms
-                    // if (elapsedMs > 50000) {
-                    //     cachedTextBoxes = textDetector->DetectText(croppedFrame);
-                    //     lastOcrTime = now;
-                    // }
+                    std::vector<cv::Rect> textBoxes;
+
+                    {
+                        std::lock_guard<std::mutex> lock(ocrMutex);
+                        textBoxes = latestTextBoxes;
+                    }
 
                     for (const auto& box : textBoxes) {
                         cv::Rect safeBox = box & cv::Rect(0,0, croppedFrame.cols, croppedFrame.rows);
-                        
+                            
                         if (safeBox.width > 0 && safeBox.height > 0 ) {
                             cv::rectangle(croppedFrame, box, cv::Scalar(0, 255, 0, 255), 2);
                         }
-                            
+                                
                     }
-                    
+                        
                     TextureUtils::LoadTextureFromMat(window.GetDevice(), croppedFrame, &screenTextureSRV, texWidth, texHeight);
                     // cv::Mat textMask, cleanBackground;
-                    
+                        
                     // //Reconstructor test
                     // BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground);
                     // TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &screenTextureSRV, texWidth, texHeight);
+                    }
                 }
-            }
         
         ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
         ImGui::Text("Pipeline Stage 3: OCR");
@@ -123,6 +177,13 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         ImGui::End();
 
         window.EndFrame();
+    }
+
+    ocrRunning = false;
+    ocrCV.notify_all();
+
+    if (ocrThread.joinable()) {
+        ocrThread.join();
     }
 
     if(screenTextureSRV) {
