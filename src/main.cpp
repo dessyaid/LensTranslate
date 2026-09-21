@@ -60,6 +60,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     std::thread ocrThread([&]() {
         while (ocrRunning) {
             cv::Mat frame;
+            std::uint64_t frameGeneration;
 
             {
                 std::unique_lock<std::mutex> lock(ocrMutex);
@@ -72,6 +73,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                 break;
 
                 frame = latestOcrFrame.clone();
+                frameGeneration = latestFrameGeneration;
 
                 hasNewOcrFrame = false;
             }
@@ -82,7 +84,10 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             std::vector<cv::Rect> boxes = textDetector->DetectText(frame);
             {
                 std::lock_guard<std::mutex> lock(ocrMutex);
-                latestTextBoxes = std::move(boxes);
+
+                if (frameGeneration == ocrGeneration) {
+                    latestTextBoxes = std::move(boxes);
+                }
             }
         }
     });
@@ -107,6 +112,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
             ImGui::Dummy(ImVec2(200.0f, 100.0f));
 
+            //Remove Frame On Move
             capturePos = ImGui::GetWindowPos();
             captureSize = ImGui::GetWindowSize();
 
@@ -154,6 +160,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
                         if (!hasNewOcrFrame) {
                             latestOcrFrame = croppedFrame.clone();
+
+                            latestFrameGeneration = ocrGeneration;
+
                             hasNewOcrFrame = true;
 
                             ocrCV.notify_one();
