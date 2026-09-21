@@ -53,6 +53,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     bool hasNewOcrFrame = false;
     std::atomic<bool> ocrRunning = true;
 
+    std::uint64_t ocrGeneration = 0;
+    std::uint64_t latestFrameGeneration = 0;
+
     //worker
     std::thread ocrThread([&]() {
         while (ocrRunning) {
@@ -106,6 +109,26 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
             capturePos = ImGui::GetWindowPos();
             captureSize = ImGui::GetWindowSize();
+
+            static ImVec2 previousCapturePos = capturePos;
+            static ImVec2 previousCaptureSize = captureSize;
+
+            bool lensChanged = 
+            std::abs(capturePos.x - previousCapturePos.x) > 0.1f ||
+            std::abs(capturePos.y - previousCapturePos.y) > 0.1f ||
+            std::abs(captureSize.x - previousCaptureSize.x) > 0.1f ||
+            std::abs(captureSize.y - previousCaptureSize.y) > 0.1f;
+
+            if (lensChanged) {
+                std::lock_guard<std::mutex> lock(ocrMutex);
+
+                latestTextBoxes.clear();
+
+                ++ocrGeneration;
+            }
+
+            previousCapturePos = capturePos;
+            previousCaptureSize = captureSize;
 
             ImGui::End();
 
