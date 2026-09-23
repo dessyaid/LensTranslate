@@ -48,7 +48,15 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     std::condition_variable ocrCV;
     
     cv::Mat latestOcrFrame;
+    cv::Mat previousValidationFrame;
+    cv::Mat previousMotionFrame;
     std::vector<cv::Rect> latestTextBoxes;
+
+    int stableFrameCount = 0;
+
+    constexpr int REQUIRED_STABLE_FRAMES = 2;
+    constexpr double MOTION_RATIO_THRESHOLD = 0.05;
+    constexpr int PIXEL_DIFF_THRESHOLD = 20;
 
     bool hasNewOcrFrame = false;
     std::atomic<bool> ocrRunning = true;
@@ -125,6 +133,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             std::abs(captureSize.x - previousCaptureSize.x) > 0.1f ||
             std::abs(captureSize.y - previousCaptureSize.y) > 0.1f;
 
+            bool lensMoving = lensChanged;
+
             if (lensChanged) {
                 std::lock_guard<std::mutex> lock(ocrMutex);
 
@@ -155,18 +165,68 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         
                     cv::Mat croppedFrame = currentFrame(roi).clone();
 
-                    {
-                        std::lock_guard<std::mutex> lock(ocrMutex);
+                    cv::Mat grayFrame;
 
-                        if (!hasNewOcrFrame) {
+                    if (croppedFrame.channels() == 4) {
+                        cv::cvtColor(croppedFrame, grayFrame, cv::COLOR_BGRA2GRAY);
+                    } else {
+                        cv::cvtColor(croppedFrame, grayFrame, cv::COLOR_BGR2GRAY);
+                    }
+
+                    cv::Mat smallFrame;
+
+                    cv::resize(grayFrame, smallFrame, cv::Size(), 0.25, 0.25, cv::INTER_AREA);
+
+                    bool sceneMoving = false;
+
+                    if (!previousMotionFrame.empty() && previousMotionFrame.size() == smallFrame.size()) {
+                        cv::Mat diff;
+                        
+                        cv::absdiff(previousMotionFrame, smallFrame, diff);
+
+                        cv::threshold(diff, diff, PIXEL_DIFF_THRESHOLD, 255, cv::THRESH_BINARY);
+
+                        double changedRatio =
+                            static_cast<double>(cv::countNonZero(diff)) / static_cast<double>(diff.total());
+
+                        if (changedRatio > MOTION_RATIO_THRESHOLD) {
+                            sceneMoving = true;
+                        }
+                    }
+
+                    smallFrame.copyTo(previousMotionFrame);
+
+                    if (sceneMoving) {
+                        stableFrameCount = 0;
+
+                        {
+                            std::lock_guard<std::mutex> lock(ocrMutex);
+
+                            latestTextBoxes.clear();
+
+                            hasNewOcrFrame = false;
+
+                            ++ocrGeneration;
+                        }
+                    } else {
+                        ++stableFrameCount;
+                    }
+                    
+                    bool sceneStable = stableFrameCount >= REQUIRED_STABLE_FRAMES;
+
+                    if (!lensMoving && sceneStable) {
+                        {
+                            std::lock_guard<std::mutex> lock(ocrMutex);
+
                             latestOcrFrame = croppedFrame.clone();
 
                             latestFrameGeneration = ocrGeneration;
 
                             hasNewOcrFrame = true;
 
-                            ocrCV.notify_one();
                         }
+
+                        ocrCV.notify_one();
                     }
 
                     std::vector<cv::Rect> textBoxes;
@@ -175,6 +235,68 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         std::lock_guard<std::mutex> lock(ocrMutex);
                         textBoxes = latestTextBoxes;
                     }
+                    
+                    bool textRegionChanged = false;
+
+                    if (!sceneMoving &&
+                        !previousValidationFrame.empty() &&
+                        previousValidationFrame.size() == croppedFrame.size()) {
+                            
+                        for (const auto& box : textBoxes) {
+                            cv::Rect safeBox = box & cv::Rect(0,0, croppedFrame.cols, croppedFrame.rows);
+                            
+                            if (safeBox.width <= 0 || safeBox.height <= 0 ) {
+                                
+                                continue;
+
+                            }
+                            
+                            cv::Mat oldRegion = previousValidationFrame(safeBox);
+
+                            cv::Mat newRegion = previousValidationFrame(safeBox);
+
+                            cv::Mat diff;
+
+                            cv::absdiff(oldRegion, newRegion, diff);
+
+                            cv::Scalar meanDiff = cv::mean(diff);
+
+                            double difference = (meanDiff[0] +meanDiff[1] +meanDiff[2]) / 3.0f;
+
+                            if (difference >15.0) {
+                                textRegionChanged = true;
+                                break;
+                            }
+                        }
+
+                    }
+
+                    if (textRegionChanged) {
+                        {
+                            std::lock_guard<std::mutex> lock(ocrMutex);
+    
+                            latestTextBoxes.clear();
+    
+                            ++ocrGeneration;
+                        }
+
+                        textBoxes.clear();
+                    }
+                    
+                    {
+                        std::lock_guard<std::mutex> lock(ocrMutex);
+
+                        latestOcrFrame = croppedFrame.clone();
+
+                        latestFrameGeneration = ocrGeneration;
+                        
+                        hasNewOcrFrame = true;
+
+                    }
+
+                    ocrCV.notify_one();
+                    
+                    croppedFrame.copyTo(previousValidationFrame);
 
                     for (const auto& box : textBoxes) {
                         cv::Rect safeBox = box & cv::Rect(0,0, croppedFrame.cols, croppedFrame.rows);
@@ -184,7 +306,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         }
                                 
                     }
-                        
+                
+
                     TextureUtils::LoadTextureFromMat(window.GetDevice(), croppedFrame, &screenTextureSRV, texWidth, texHeight);
                     // cv::Mat textMask, cleanBackground;
                         
