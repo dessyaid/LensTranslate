@@ -20,6 +20,7 @@ src/UI/OverlayWindow.cpp
 src/UI/TextureUtils.cpp
 src/CV/BackgroundReconstructor.cpp
 src/CV/TesseractDetector.cpp
+src/CV/TextMaskGeneration.cpp
 )
 
 target_link_libraries(LensTranslate PRIVATE 
