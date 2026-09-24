@@ -12,6 +12,9 @@
 #include "UI/TextureUtils.h"
 #include "CV/BackgroundReconstructor.h"
 #include "CV/TesseractDetector.h"
+#include "CV/BackgroundReconstructor.h"
+#include "CV/TesseractDetector.h"
+#include "CV/TextMaskGeneration.h"
 
 #if defined(__GNUC__)
 __attribute__((force_align_arg_pointer))
@@ -37,6 +40,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         cv::Mat currentFrame;
         ID3D11ShaderResourceView* screenTextureSRV = nullptr;
         int texWidth = 0, texHeight = 0;
+        ID3D11ShaderResourceView* maskTextureSRV = nullptr;
+        int maskWidth = 0, maskHeight = 0;
         ImVec2 capturePos(100, 100);
         ImVec2 captureSize(400, 200);
         
@@ -283,6 +288,16 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         textBoxes.clear();
                     }
                     
+                    cv::Mat textMask = TextMaskGenerator::GenerateMask(croppedFrame, textBoxes);
+
+                    cv::Mat maskPreview;
+
+                    if (!textMask.empty()) {
+                        cv::cvtColor(textMask, maskPreview, cv::COLOR_GRAY2BGRA);
+
+                        TextureUtils::LoadTextureFromMat(window.GetDevice(), maskPreview, &maskTextureSRV, maskWidth, maskHeight);
+                    }
+
                     croppedFrame.copyTo(previousValidationFrame);
 
                     for (const auto& box : textBoxes) {
@@ -305,7 +320,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                 }
         
         ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::Text("Pipeline Stage 3: OCR");
+        ImGui::Text("OCR");
 
         if (screenTextureSRV) {
             ImGui::Text("Source Frame: %d x %d px", texWidth, texHeight);
@@ -314,6 +329,14 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
         } else {
             ImGui::Text("Waiting for display texture...");
+        }
+
+        if (maskTextureSRV) {
+            ImGui::Separator();
+
+            ImGui::Text("Binary Text Mask");
+
+            ImGui::Image((void*)maskTextureSRV, ImVec2(static_cast<float>(maskWidth), static_cast<float>(maskHeight)));
         }
 
         ImGui::End();
@@ -328,8 +351,12 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         ocrThread.join();
     }
 
-    if(screenTextureSRV) {
+    if (screenTextureSRV) {
         screenTextureSRV->Release();
+    }
+
+    if (maskTextureSRV) {
+        maskTextureSRV->Release();
     }
 
     return 0;
