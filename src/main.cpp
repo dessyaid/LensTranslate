@@ -283,19 +283,6 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         textBoxes.clear();
                     }
                     
-                    {
-                        std::lock_guard<std::mutex> lock(ocrMutex);
-
-                        latestOcrFrame = croppedFrame.clone();
-
-                        latestFrameGeneration = ocrGeneration;
-                        
-                        hasNewOcrFrame = true;
-
-                    }
-
-                    ocrCV.notify_one();
-                    
                     croppedFrame.copyTo(previousValidationFrame);
 
                     for (const auto& box : textBoxes) {
