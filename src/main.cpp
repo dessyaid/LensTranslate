@@ -253,7 +253,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                             
                             cv::Mat oldRegion = previousValidationFrame(safeBox);
 
-                            cv::Mat newRegion = previousValidationFrame(safeBox);
+                            cv::Mat newRegion = croppedFrame(safeBox);
 
                             cv::Mat diff;
 
