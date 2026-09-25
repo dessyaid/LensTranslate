@@ -38,10 +38,16 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         }
         
         cv::Mat currentFrame;
+        //OCR
         ID3D11ShaderResourceView* screenTextureSRV = nullptr;
         int texWidth = 0, texHeight = 0;
+        //Binary
         ID3D11ShaderResourceView* maskTextureSRV = nullptr;
         int maskWidth = 0, maskHeight = 0;
+        //Reconstructor
+        ID3D11ShaderResourceView* cleanTextureSRV = nullptr;
+        int cleanWidth = 0, cleanHeight = 0;
+
         ImVec2 capturePos(100, 100);
         ImVec2 captureSize(400, 200);
         
@@ -289,6 +295,18 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                     }
                     
                     cv::Mat textMask = TextMaskGenerator::GenerateMask(croppedFrame, textBoxes);
+                    
+                    cv::Mat cleanBackground;
+
+                    if (!textMask.empty() && cv::countNonZero(textMask) > 0) {
+                        BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground, InpaintMethod::Telea);
+                    } else {
+                        if (croppedFrame.channels() == 4) {
+                            cv::cvtColor(croppedFrame, cleanBackground, cv::COLOR_BGRA2BGR);
+                        } else {
+                            cleanBackground = croppedFrame.clone();
+                        }
+                    }
 
                     cv::Mat maskPreview;
 
@@ -296,6 +314,11 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         cv::cvtColor(textMask, maskPreview, cv::COLOR_GRAY2BGRA);
 
                         TextureUtils::LoadTextureFromMat(window.GetDevice(), maskPreview, &maskTextureSRV, maskWidth, maskHeight);
+                    }
+
+                    if (!cleanBackground.empty()) {
+                        
+                        TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &cleanTextureSRV, cleanWidth, cleanHeight);
                     }
 
                     croppedFrame.copyTo(previousValidationFrame);
@@ -321,7 +344,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         
         ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
         ImGui::Text("OCR");
-
+        
+        //test screen
         if (screenTextureSRV) {
             ImGui::Text("Source Frame: %d x %d px", texWidth, texHeight);
 
@@ -331,12 +355,22 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             ImGui::Text("Waiting for display texture...");
         }
 
+        //mask
         if (maskTextureSRV) {
             ImGui::Separator();
 
             ImGui::Text("Binary Text Mask");
 
             ImGui::Image((void*)maskTextureSRV, ImVec2(static_cast<float>(maskWidth), static_cast<float>(maskHeight)));
+        }
+
+        //Background
+        if (cleanTextureSRV) {
+            ImGui::Separator();
+
+            ImGui::Text("Reconstructed Background - Telea");
+
+            ImGui::Image((void*)cleanTextureSRV, ImVec2(static_cast<float>(cleanWidth), static_cast<float>(cleanHeight)));
         }
 
         ImGui::End();
