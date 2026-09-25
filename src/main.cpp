@@ -61,7 +61,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     cv::Mat latestOcrFrame;
     cv::Mat previousValidationFrame;
     cv::Mat previousMotionFrame;
-    std::vector<cv::Rect> latestTextBoxes;
+    std::vector<TextRegion> latestTextRegions;
 
     int stableFrameCount = 0;
 
@@ -100,12 +100,12 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             if (frame.empty())
             continue;
 
-            std::vector<cv::Rect> boxes = textDetector->DetectText(frame);
+            std::vector<TextRegion> regions = textDetector->DetectText(frame);
             {
                 std::lock_guard<std::mutex> lock(ocrMutex);
 
                 if (frameGeneration == ocrGeneration) {
-                    latestTextBoxes = std::move(boxes);
+                    latestTextRegions = std::move(regions);
                 }
             }
         }
@@ -149,7 +149,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             if (lensChanged) {
                 std::lock_guard<std::mutex> lock(ocrMutex);
 
-                latestTextBoxes.clear();
+                latestTextRegions.clear();
 
                 ++ocrGeneration;
             }
@@ -213,7 +213,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         {
                             std::lock_guard<std::mutex> lock(ocrMutex);
 
-                            latestTextBoxes.clear();
+                            latestTextRegions.clear();
 
                             hasNewOcrFrame = false;
 
@@ -240,11 +240,11 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         ocrCV.notify_one();
                     }
 
-                    std::vector<cv::Rect> textBoxes;
+                    std::vector<TextRegion> textRegions;
 
                     {
                         std::lock_guard<std::mutex> lock(ocrMutex);
-                        textBoxes = latestTextBoxes;
+                        textRegions = latestTextRegions;
                     }
                     
                     bool textRegionChanged = false;
@@ -253,7 +253,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         !previousValidationFrame.empty() &&
                         previousValidationFrame.size() == croppedFrame.size()) {
                             
-                        for (const auto& box : textBoxes) {
+                        for (const auto& region : textRegions) {
+
+                            const cv::Rect& box = region.box;
                             cv::Rect safeBox = box & cv::Rect(0,0, croppedFrame.cols, croppedFrame.rows);
                             
                             if (safeBox.width <= 0 || safeBox.height <= 0 ) {
@@ -286,14 +288,22 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         {
                             std::lock_guard<std::mutex> lock(ocrMutex);
     
-                            latestTextBoxes.clear();
+                            latestTextRegions.clear();
     
                             ++ocrGeneration;
                         }
 
-                        textBoxes.clear();
+                        textRegions.clear();
                     }
-                    
+
+                    std::vector<cv::Rect> textBoxes;
+
+                    textBoxes.reserve(textRegions.size());
+
+                    for (const auto& region : textRegions) {
+                        textBoxes.push_back(region.box);
+                    }
+
                     cv::Mat textMask = TextMaskGenerator::GenerateMask(croppedFrame, textBoxes);
                     
                     cv::Mat cleanBackground;
@@ -344,6 +354,28 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         
         ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
         ImGui::Text("OCR");
+        
+        std::vector<TextRegion> displayRegions;
+        {
+            std::lock_guard<std::mutex> lock(ocrMutex);
+
+            displayRegions = latestTextRegions;
+        }
+
+        ImGui::Separator();
+
+        ImGui::Text("Detected text:");
+
+        if (displayRegions.empty()) {
+
+            ImGui::TextDisabled("No text detected");
+        } else {
+
+            for (const auto& region : displayRegions) {
+
+                ImGui::Text("%s [%.1f%%]", region.text.c_str(), region.confidence);
+            }
+        }
         
         //test screen
         if (screenTextureSRV) {
