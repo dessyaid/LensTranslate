@@ -15,16 +15,16 @@ TesseractDetector::~TesseractDetector() {
     delete m_tessApi;
 }
 
-std::vector<cv::Rect> TesseractDetector::DetectText(const cv::Mat& image) {
-    std::vector<cv::Rect> foundRects;
-    if (image.empty()) return foundRects;
+std::vector<TextRegion> TesseractDetector::DetectText(const cv::Mat& image) {
+    std::vector<TextRegion> foundRegions;
+    if (image.empty()) return foundRegions;
 
     // CV pixels to Tesseract
     m_tessApi->SetImage(image.data, image.cols, image.rows, image.channels(), static_cast<int>(image.step));
     
     if (m_tessApi->Recognize(0) != 0) {
         m_tessApi->Clear();
-        return foundRects;
+        return foundRegions;
     }
 
     tesseract::ResultIterator* it = m_tessApi->GetIterator();
@@ -33,13 +33,40 @@ std::vector<cv::Rect> TesseractDetector::DetectText(const cv::Mat& image) {
     if (it != nullptr) {
         do {
             int left, top, right, bottom;
-            if (it->BoundingBox(level, &left, &top, &right, &bottom)) {
-                foundRects.emplace_back(cv::Point(left, top), cv::Point(right, bottom));
+            if (!it->BoundingBox(level, &left, &top, &right, &bottom)) {
+                continue;
             }
+
+            char* wordText = it->GetUTF8Text(level);
+
+            if (wordText ==nullptr) {
+                continue;
+            }
+
+            std::string text(wordText);
+
+            delete[] wordText;
+
+            if (text.empty()) {
+                continue;
+            }
+
+            float confidence = it->Confidence(level);
+
+            TextRegion region;
+
+            region.box = cv::Rect(cv::Point(left, top), cv::Point(right, bottom));
+
+            region.text = text;
+            region.confidence = confidence;
+
+            foundRegions.push_back(std::move(region));
+
         } while (it->Next(level));
         delete it;
         
     }
     m_tessApi->Clear();
-    return foundRects;
+    
+    return foundRegions;
 }

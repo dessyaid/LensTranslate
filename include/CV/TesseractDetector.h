@@ -1,4 +1,5 @@
 #pragma once
+
 #include "CV/ITextDetector.h"
 #include <tesseract/baseapi.h>
 #include <string>
@@ -8,7 +9,7 @@ public:
     TesseractDetector(const std::string& tessdataPath, const std::string& language = "eng");
     ~TesseractDetector() override;
 
-    std::vector<cv::Rect> DetectText(const cv::Mat& image) override;
+    std::vector<TextRegion> DetectText(const cv::Mat& image) override;
 
     private:
     tesseract::TessBaseAPI* m_tessApi;
