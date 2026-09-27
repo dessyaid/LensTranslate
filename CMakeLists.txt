@@ -21,6 +21,8 @@ src/UI/TextureUtils.cpp
 src/CV/BackgroundReconstructor.cpp
 src/CV/TesseractDetector.cpp
 src/CV/TextMaskGeneration.cpp
+src/CV/TextLineBuilder.cpp
+src/Translation/DeepLTranslator.cpp
 )
 
 target_link_libraries(LensTranslate PRIVATE 
@@ -29,5 +31,6 @@ target_link_libraries(LensTranslate PRIVATE
     d3d11
     d3dcompiler
     dwmapi
+    winhttp
     Tesseract::libtesseract
 )
