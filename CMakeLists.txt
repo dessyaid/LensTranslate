@@ -23,6 +23,7 @@ src/CV/TesseractDetector.cpp
 src/CV/TextMaskGeneration.cpp
 src/CV/TextLineBuilder.cpp
 src/Translation/DeepLTranslator.cpp
+src/Config/ConfigManager.cpp
 )
 
 target_link_libraries(LensTranslate PRIVATE 
@@ -33,4 +34,10 @@ target_link_libraries(LensTranslate PRIVATE
     dwmapi
     winhttp
     Tesseract::libtesseract
+)
+
+add_custom_command(TARGET LensTranslate POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${CMAKE_SOURCE_DIR}/config"
+    "$<TARGET_FILE_DIR:LensTranslate>/config"
 )
