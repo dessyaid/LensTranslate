@@ -6,6 +6,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <atomic>
+#include <unordered_map>
 
 #include "UI/OverlayWindow.h"
 #include "Capture/DXGICapturer.h"
@@ -15,11 +16,19 @@
 #include "CV/BackgroundReconstructor.h"
 #include "CV/TesseractDetector.h"
 #include "CV/TextMaskGeneration.h"
+#include "CV/TextLineBuilder.h"
+#include "Translation/DeepLTranslator.h"
+#include "Config/ConfigManager.h"
 
 #if defined(__GNUC__)
 __attribute__((force_align_arg_pointer))
 #endif
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+
+    wchar_t exePath[MAX_PATH];
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    *wcsrchr(exePath, L'\\') = L'\0';
+    SetCurrentDirectoryW(exePath);
 
     //Screen XY
     int screenWidth = GetSystemMetrics(SM_CXSCREEN);
@@ -53,10 +62,40 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         
     // English test
     std::unique_ptr<ITextDetector> textDetector = std::make_unique<TesseractDetector>("D:/another/LensTranslate/build/Debug/tessdata", "eng");
+    
+    //Config Check
+    if (!ConfigManager::Load("config/secrets.ini")) {
+        
+        MessageBoxA(nullptr, "Failed to load config/secrets.ini", "LensTranslate Config Error", MB_OK | MB_ICONERROR);
+        
+        return -1;
+    }
 
+    std::string deepLApiKey = ConfigManager::Get("DEEPL_API_KEY");
+
+    if (deepLApiKey.empty()) {
+
+        MessageBoxA(nullptr, "DEEPL_API_KEY not found in config/secrets.ini", "LensTranslate Config Error", MB_OK | MB_ICONERROR);
+    }
+
+    std::unique_ptr<ITranslator> translator = std::make_unique<DeepLTranslator>(deepLApiKey);
 
     std::mutex ocrMutex;
     std::condition_variable ocrCV;
+    
+    // Translation
+    std::mutex translationMutex;
+    std::condition_variable translationCV;
+
+    std::vector<TextLine> pendingTranslationLines;
+    std::vector<TextLine> latestTranslatedLines;
+
+    std::unordered_map<std::string, std::string> translationCache;
+
+    bool hasTranslationJob = false;
+    std::atomic<bool> translationRunning = true;
+
+    std::uint64_t translationJobGeneration = 0;
     
     cv::Mat latestOcrFrame;
     cv::Mat previousValidationFrame;
@@ -110,6 +149,77 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             }
         }
     });
+
+    // translation worker
+    std::thread translationThread([&]() {
+
+        while (translationRunning) {
+
+            std::vector<TextLine> lines;
+            std::uint64_t jobGeneration = 0;
+
+            {
+                std::unique_lock<std::mutex> lock(translationMutex);
+                translationCV.wait(lock, [&]() {
+                    return hasTranslationJob || !translationRunning;
+                });
+
+                if (!translationRunning) {
+                    break;
+                }
+
+                lines = pendingTranslationLines;
+                jobGeneration = translationJobGeneration;
+
+                hasTranslationJob = false;
+            }
+
+            for (auto& line : lines) {
+
+                if (line.originalText.empty()) {
+                    continue;
+                }
+
+                auto cacheIt = translationCache.find(line.originalText);
+
+                if (cacheIt != translationCache.end()) {
+
+                    line.translatedText = cacheIt->second;
+
+                    continue;
+                }
+
+                std::string translated = translator->Translate(line.originalText, "UK");
+
+                if (!translated.empty()) {
+
+                    line.translatedText = translated;
+                    translationCache[line.originalText] = translated;
+                }
+            }
+
+            // OCR Check
+            bool resultStillValid = false;
+
+            {
+                std::lock_guard<std::mutex> lock(ocrMutex);
+                resultStillValid = jobGeneration == ocrGeneration;
+            }
+
+            if (!resultStillValid) {
+                continue;
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(translationMutex);
+                latestTranslatedLines = std::move(lines);
+            }
+        }
+    });
+
+
+        std::string lastTranslationSignature;
+
 
         //Main
         while (window.Update()) {
@@ -246,7 +356,40 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         std::lock_guard<std::mutex> lock(ocrMutex);
                         textRegions = latestTextRegions;
                     }
+
+                    std::vector<TextLine> textLines = TextLineBuilder::BuildLines(textRegions);
                     
+                    std::string translationSignature;
+
+                    for (const auto& line : textLines) {
+
+                        translationSignature += line.originalText;
+                        translationSignature += "|";
+                    }
+
+                    if (!textLines.empty() && translationSignature != lastTranslationSignature) {
+
+                        std::uint64_t currentGeneration;
+
+                        {
+                            std::lock_guard<std::mutex> lock(ocrMutex);
+                            currentGeneration = ocrGeneration;
+                        }
+
+                        {
+                            std::lock_guard<std::mutex> lock (translationMutex);
+                            pendingTranslationLines = textLines;
+
+                            translationJobGeneration = currentGeneration;
+
+                            hasTranslationJob = true;
+                        }
+
+                        lastTranslationSignature = translationSignature;
+
+                        translationCV.notify_one();
+                    }
+
                     bool textRegionChanged = false;
 
                     if (!sceneMoving &&
@@ -377,7 +520,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             }
         }
         
-        //test screen
+        // Test screen
         if (screenTextureSRV) {
             ImGui::Text("Source Frame: %d x %d px", texWidth, texHeight);
 
@@ -387,7 +530,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             ImGui::Text("Waiting for display texture...");
         }
 
-        //mask
+        // Mask
         if (maskTextureSRV) {
             ImGui::Separator();
 
@@ -405,6 +548,30 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             ImGui::Image((void*)cleanTextureSRV, ImVec2(static_cast<float>(cleanWidth), static_cast<float>(cleanHeight)));
         }
 
+        // Translation
+        std::vector<TextLine> displayTranslation;
+
+        {
+            std::lock_guard<std::mutex> lock(translationMutex);
+            displayTranslation = latestTranslatedLines;
+        }
+
+        ImGui::Separator();
+
+        ImGui::Text("Translation:");
+
+        if (displayTranslation.empty()) {
+
+            ImGui::TextDisabled("Waiting for translation...");
+
+        } else {
+            
+            for (const auto& line : displayTranslation) {
+
+                ImGui::TextWrapped("%s -> %s", line.originalText.c_str(), line.translatedText.c_str());
+            }
+        }
+
         ImGui::End();
 
         window.EndFrame();
@@ -412,6 +579,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
     ocrRunning = false;
     ocrCV.notify_all();
+
+    translationRunning = false;
+    translationCV.notify_all();
 
     if (ocrThread.joinable()) {
         ocrThread.join();
@@ -423,6 +593,10 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
     if (maskTextureSRV) {
         maskTextureSRV->Release();
+    }
+
+    if (translationThread.joinable()) {
+        translationThread.join();
     }
 
     return 0;
