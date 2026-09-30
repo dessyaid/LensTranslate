@@ -8,6 +8,7 @@ cmake_install.cmake
 
 /.vscode/
 config/secrets.ini
+assets/fonts/*.ttf
 
 /_deps/
 
