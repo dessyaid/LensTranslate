@@ -13,12 +13,11 @@
 #include "UI/TextureUtils.h"
 #include "CV/BackgroundReconstructor.h"
 #include "CV/TesseractDetector.h"
-#include "CV/BackgroundReconstructor.h"
-#include "CV/TesseractDetector.h"
 #include "CV/TextMaskGeneration.h"
 #include "CV/TextLineBuilder.h"
 #include "Translation/DeepLTranslator.h"
 #include "Config/ConfigManager.h"
+#include "UI/AdaptiveTextRenderer.h"
 
 #if defined(__GNUC__)
 __attribute__((force_align_arg_pointer))
@@ -47,6 +46,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         }
         
         cv::Mat currentFrame;
+        cv::Mat latestCleanBackground;
         //OCR
         ID3D11ShaderResourceView* screenTextureSRV = nullptr;
         int texWidth = 0, texHeight = 0;
@@ -452,7 +452,11 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                     cv::Mat cleanBackground;
 
                     if (!textMask.empty() && cv::countNonZero(textMask) > 0) {
+
                         BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground, InpaintMethod::Telea);
+
+                        cleanBackground.copyTo(latestCleanBackground);
+
                     } else {
                         if (croppedFrame.channels() == 4) {
                             cv::cvtColor(croppedFrame, cleanBackground, cv::COLOR_BGRA2BGR);
@@ -494,6 +498,16 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                     // TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &screenTextureSRV, texWidth, texHeight);
                     }
                 }
+
+                // Overlay lines
+                std::vector<TextLine> overlayLines;
+                {
+                    std::lock_guard<std::mutex> lock(translationMutex);
+                    overlayLines = latestTranslatedLines;
+                }
+
+                
+                AdaptiveTextRenderer::Render(cleanTextureSRV, cleanWidth, cleanHeight, latestCleanBackground, capturePos, overlayLines);
         
         ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
         ImGui::Text("OCR");
@@ -570,6 +584,25 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
                 ImGui::TextWrapped("%s -> %s", line.originalText.c_str(), line.translatedText.c_str());
             }
+        }
+
+        // Final frame test
+        if (cleanTextureSRV) {
+
+            ImGui::Separator();
+
+            ImGui::Text("Final Result");
+
+            ImVec2 finalSize(static_cast<float>(cleanWidth), static_cast<float>(cleanHeight));
+
+            // Restored back
+            ImGui::Image((void*)cleanTextureSRV, finalSize);
+
+            // Cords
+            ImVec2 imagePos = ImGui::GetItemRectMin();
+
+            // Translate over the back
+            AdaptiveTextRenderer::RenderPreviewText(latestCleanBackground, imagePos, finalSize, cleanWidth, cleanHeight, overlayLines);
         }
 
         ImGui::End();
