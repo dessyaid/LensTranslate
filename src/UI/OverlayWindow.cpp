@@ -1,4 +1,5 @@
 #include <dwmapi.h>
+#include <filesystem>
 #pragma comment(lib, "dwmapi.lib")
 
 #include "UI/OverlayWindow.h"
@@ -15,6 +16,17 @@ OverlayWindow::OverlayWindow() {
 
 OverlayWindow::~OverlayWindow() {
     Shutdown();
+}
+
+
+// Helper
+static std::filesystem::path GetExecutableDirectory() {
+
+    char path[MAX_PATH];
+
+    GetModuleFileNameA(nullptr, path, MAX_PATH);
+
+    return std::filesystem::path(path).parent_path();
 }
 
 bool OverlayWindow::Initialize(HINSTANCE hInstance, int width, int height) {
@@ -40,6 +52,22 @@ bool OverlayWindow::Initialize(HINSTANCE hInstance, int width, int height) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+
+    // Font Cyrillic
+    ImGuiIO& io = ImGui::GetIO();
+
+    std::filesystem::path fontPath = GetExecutableDirectory() / "assets" / "fonts" / "segoeui.ttf";
+    
+    ImFont* font = io.Fonts->AddFontFromFileTTF(
+        fontPath.string().c_str(), 18.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic()
+    );
+
+    if (!font) {
+        MessageBoxA (nullptr, fontPath.string().c_str(),"Failed to load font", MB_OK | MB_ICONERROR);
+
+        return false;
+    }
+
     ImGui::StyleColorsDark();
 
     ImGui_ImplWin32_Init(m_hWnd);
