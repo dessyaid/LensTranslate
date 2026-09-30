@@ -24,6 +24,7 @@ src/CV/TextMaskGeneration.cpp
 src/CV/TextLineBuilder.cpp
 src/Translation/DeepLTranslator.cpp
 src/Config/ConfigManager.cpp
+src/UI/AdaptiveTextRenderer.cpp
 )
 
 target_link_libraries(LensTranslate PRIVATE 
