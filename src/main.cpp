@@ -264,6 +264,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                 ++ocrGeneration;
             }
 
+            lastTranslationSignature = "";
+
             previousCapturePos = capturePos;
             previousCaptureSize = captureSize;
 
@@ -328,7 +330,11 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                             hasNewOcrFrame = false;
 
                             ++ocrGeneration;
+
                         }
+
+                        lastTranslationSignature = "";
+
                     } else {
                         ++stableFrameCount;
                     }
@@ -388,6 +394,13 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         lastTranslationSignature = translationSignature;
 
                         translationCV.notify_one();
+
+                    } else if (textLines.empty()) {
+                        
+                        lastTranslationSignature = "";
+
+                        std::lock_guard<std::mutex> lock(translationMutex);
+                        latestTranslatedLines.clear();
                     }
 
                     bool textRegionChanged = false;
@@ -437,6 +450,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                         }
 
                         textRegions.clear();
+
+                        lastTranslationSignature = "";
                     }
 
                     std::vector<cv::Rect> textBoxes;
