@@ -103,8 +103,8 @@ const cv::Mat& cleanBackground, const ImVec2& capturePos, const std::vector<Text
 
 
         // Restored back
-        ImVec2 screenMin(capturePos.x + box.x, capturePos.y + box.width);
-        ImVec2 screenMax(screenMin.x + box.x, screenMin.y + box.height);
+        ImVec2 screenMin(capturePos.x + box.x, capturePos.y + box.y);
+        ImVec2 screenMax(screenMin.x + box.width, screenMin.y + box.height);
 
         ImVec2 uvMin(static_cast<float>(box.x) / textureWidth, static_cast<float>(box.y) / textureHeight);
         ImVec2 uvMax(static_cast<float>(box.x + box.width) / textureWidth, static_cast<float>(box.y + box.height) / textureHeight);
@@ -112,31 +112,38 @@ const cv::Mat& cleanBackground, const ImVec2& capturePos, const std::vector<Text
         drawList->AddImage(reinterpret_cast<ImTextureID>(cleanTexture), screenMin, screenMax, uvMin, uvMax);
 
 
-        // Font size
-        float fontSize = FindFontSize(font, line.translatedText, static_cast<float>(box.width), static_cast<float>(box.height));
+        // Height = 3 * box height to scales with detected
+        float fontSize = FindFontSize(font, line.translatedText,
+            static_cast<float>(box.width),
+            static_cast<float>(box.height) * 3.0f);
 
         float availableWidth = std::max(1.0f, static_cast<float>(box.width) - padding * 2.0f);
 
         ImVec2 textSize = font->CalcTextSizeA(fontSize, FLT_MAX, availableWidth, line.translatedText.c_str());
 
+        // Expand render area downward to fit text if needed
+        float renderHeight = std::max(static_cast<float>(box.height), textSize.y + padding * 2.0f);
+        ImVec2 renderMax(screenMax.x, screenMin.y + renderHeight);
 
-        // Pos
+        // Background covers the actual text area
+        ImVec2 uvMax2(static_cast<float>(box.x + box.width) / textureWidth,
+            std::min(1.0f, static_cast<float>(box.y + renderHeight) / textureHeight));
+        drawList->AddImage(reinterpret_cast<ImTextureID>(cleanTexture), screenMin, renderMax, uvMin, uvMax2);
+
+        // Center text in expanded area
         float textX = screenMin.x + (static_cast<float>(box.width) - textSize.x) / 2.0f;
-        float textY = screenMin.y + (static_cast<float>(box.height) - textSize.y) / 2.0f;
+        float textY = screenMin.y;
 
         textX = std::max(textX, screenMin.x + padding);
-        textY = std::max(textY, screenMin.y + padding);
 
-        
         // Color
         ImU32 textColor = ChooseTextColor(cleanBackground, box);
 
-        // Text border
-        drawList->PushClipRect(screenMin, screenMax, true);
-
+        drawList->PushClipRect(screenMin, renderMax, true);
         drawList->AddText(font, fontSize, ImVec2(textX, textY), textColor, line.translatedText.c_str(), nullptr, availableWidth);
-
         drawList->PopClipRect();
+
+
     }
 }
 
@@ -158,20 +165,22 @@ int imageWidth, int imageHeight, const std::vector<TextLine>& lines) {
 
     for (const auto& line : lines) {
 
-        if (line.translatedText.empty()) {
-            continue;
-        }
-
+        
         cv::Rect bounds(0, 0, imageWidth, imageHeight);
         cv::Rect box = line.box & bounds;
-
+        
         if (box.width <= 0 || box.height <= 0) {
             continue;
         }
-
-
+        
         ImVec2 screenMin(imagePos.x + box.x * scaleX, imagePos.y + box.y * scaleY);
         ImVec2 screenMax(imagePos.x + (box.x + box.width) * scaleX, imagePos.y + (box.y + box.height) * scaleY);
+        
+        // Debug Frame
+        drawList->AddRect(screenMin, screenMax, IM_COL32(255, 0, 0, 255), 0.0f, 0, 2.0f);
+        if (line.translatedText.empty()) {
+            continue;
+        }
 
         float scaledWidth = box.width * scaleX;
         float scaledHeight = box.height * scaleY;
@@ -190,12 +199,7 @@ int imageWidth, int imageHeight, const std::vector<TextLine>& lines) {
 
         ImU32 textColor = ChooseTextColor(cleanBackground, box);
 
-        drawList->PushClipRect(screenMin, screenMax, true);
-
-        drawList->AddRect(screenMin, screenMax, IM_COL32(255, 0, 0, 255), 0.0f, 0, 2.0f);
-
         drawList->AddText(font, fontSize, ImVec2(textX, textY), textColor, line.translatedText.c_str(), nullptr, avaliableWidth);
 
-        drawList->PopClipRect();
     }
 }
