@@ -63,6 +63,8 @@ std::vector<TextLine> TextLineBuilder::BuildLines(
             targetLine->originalText += region.text;
 
             targetLine->confidence = (targetLine->confidence + region.confidence) / 2.0f;
+
+            targetLine->box = targetLine->box | region.box;
         }
     }
 
