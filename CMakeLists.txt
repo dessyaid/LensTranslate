@@ -15,15 +15,21 @@ include_directories(include)
 
 add_executable(LensTranslate WIN32
 src/main.cpp
+
 src/Capture/DXGICapturer.cpp
+src/Capture/WindowCapturer.cpp
+
 src/UI/OverlayWindow.cpp
 src/UI/TextureUtils.cpp
+
 src/CV/BackgroundReconstructor.cpp
 src/CV/TesseractDetector.cpp
 src/CV/TextMaskGeneration.cpp
 src/CV/TextLineBuilder.cpp
+
 src/Translation/DeepLTranslator.cpp
 src/Config/ConfigManager.cpp
+
 src/UI/AdaptiveTextRenderer.cpp
 )
 
