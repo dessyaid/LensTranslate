@@ -26,6 +26,8 @@ public:
 
     void SetCaptureExclusion(bool enabled);
 
+    void SetDebugMode(bool enabled) {m_DebugMode = enabled;}
+
 private:
     bool CreateDeviceD3D();
     void CleanupDeviceD3D();
@@ -42,4 +44,6 @@ private:
     ID3D11DeviceContext* m_pd3dDeviceContext = nullptr;
     IDXGISwapChain* m_pSwapChain = nullptr;
     ID3D11RenderTargetView* m_mainRenderTargetView = nullptr;
+
+    bool m_DebugMode = true;
 };
