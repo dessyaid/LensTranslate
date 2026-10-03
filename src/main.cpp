@@ -20,29 +20,31 @@
 #include "UI/AdaptiveTextRenderer.h"
 #include "Capture/WindowCapturer.h"
 
-
 #if defined(__GNUC__)
 __attribute__((force_align_arg_pointer))
 #endif
 
-enum class CaptureMode {
-    DesktopLens, ApplicationWindow
+enum class CaptureMode
+{
+    DesktopLens,
+    ApplicationWindow
 };
 
-
-int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
+{
 
     wchar_t exePath[MAX_PATH];
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
     *wcsrchr(exePath, L'\\') = L'\0';
     SetCurrentDirectoryW(exePath);
 
-    //Screen XY
+    // Screen XY
     int screenWidth = GetSystemMetrics(SM_CXSCREEN);
     int screenHeight = GetSystemMetrics(SM_CYSCREEN);
 
     OverlayWindow window;
-    if (!window.Initialize(hInstance, screenWidth, screenHeight)) {
+    if (!window.Initialize(hInstance, screenWidth, screenHeight))
+    {
         std::cerr << "[Failed] to initialize Overlay Window!" << std::endl;
         return -1;
     }
@@ -50,47 +52,51 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     DXGICapturer desktopCapturer;
     WindowCapturer applicationCapturer;
 
-    
     bool dxgiInitialized = false;
 
     // Application Window main mode
     CaptureMode captureMode = CaptureMode::ApplicationWindow;
 
+    // Debug
+    bool debugMode = true;
+
     // Application selector
     std::vector<CapturableWindow> availableWindows;
     int selectedWindowIndex = -1;
-    
+
     window.SetCaptureExclusion(false);
-    
+
     cv::Mat currentFrame;
     cv::Mat latestCleanBackground;
-    //OCR
-    ID3D11ShaderResourceView* screenTextureSRV = nullptr;
+    // OCR
+    ID3D11ShaderResourceView *screenTextureSRV = nullptr;
     int texWidth = 0, texHeight = 0;
-    //Binary
-    ID3D11ShaderResourceView* maskTextureSRV = nullptr;
+    // Binary
+    ID3D11ShaderResourceView *maskTextureSRV = nullptr;
     int maskWidth = 0, maskHeight = 0;
-    //Reconstructor
-    ID3D11ShaderResourceView* cleanTextureSRV = nullptr;
+    // Reconstructor
+    ID3D11ShaderResourceView *cleanTextureSRV = nullptr;
     int cleanWidth = 0, cleanHeight = 0;
 
     ImVec2 capturePos(100, 100);
     ImVec2 captureSize(400, 200);
-        
+
     // English test
     std::unique_ptr<ITextDetector> textDetector = std::make_unique<TesseractDetector>("D:/another/LensTranslate/build/Debug/tessdata", "eng");
-    
-    //Config Check
-    if (!ConfigManager::Load("config/secrets.ini")) {
-        
+
+    // Config Check
+    if (!ConfigManager::Load("config/secrets.ini"))
+    {
+
         MessageBoxA(nullptr, "Failed to load config/secrets.ini", "LensTranslate Config Error", MB_OK | MB_ICONERROR);
-        
+
         return -1;
     }
 
     std::string deepLApiKey = ConfigManager::Get("DEEPL_API_KEY");
 
-    if (deepLApiKey.empty()) {
+    if (deepLApiKey.empty())
+    {
 
         MessageBoxA(nullptr, "DEEPL_API_KEY not found in config/secrets.ini", "LensTranslate Config Error", MB_OK | MB_ICONERROR);
     }
@@ -99,7 +105,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
     std::mutex ocrMutex;
     std::condition_variable ocrCV;
-    
+
     // Translation
     std::mutex translationMutex;
     std::condition_variable translationCV;
@@ -113,7 +119,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     std::atomic<bool> translationRunning = true;
 
     std::uint64_t translationJobGeneration = 0;
-    
+
     cv::Mat latestOcrFrame;
     cv::Mat previousValidationFrame;
     cv::Mat previousMotionFrame;
@@ -131,8 +137,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     std::uint64_t ocrGeneration = 0;
     std::uint64_t latestFrameGeneration = 0;
 
-    //worker
-    std::thread ocrThread([&]() {
+    // worker
+    std::thread ocrThread([&]()
+                          {
         while (ocrRunning) {
             cv::Mat frame;
             std::uint64_t frameGeneration;
@@ -164,11 +171,11 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                     latestTextRegions = std::move(regions);
                 }
             }
-        }
-    });
+        } });
 
     // translation worker
-    std::thread translationThread([&]() {
+    std::thread translationThread([&]()
+                                  {
 
         while (translationRunning) {
 
@@ -231,254 +238,317 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                 std::lock_guard<std::mutex> lock(translationMutex);
                 latestTranslatedLines = std::move(lines);
             }
+        } });
+
+    std::string lastTranslationSignature;
+
+    auto resetPipelineState = [&]()
+    {
+        {
+            std::lock_guard<std::mutex> lock(ocrMutex);
+
+            latestTextRegions.clear();
+            latestOcrFrame.release();
+
+            hasNewOcrFrame = false;
+
+            ++ocrGeneration;
         }
-    });
 
+        {
+            std::lock_guard<std::mutex> lock(translationMutex);
 
-        std::string lastTranslationSignature;
+            pendingTranslationLines.clear();
+            latestTranslatedLines.clear();
 
-        auto resetPipelineState = [&]() {
+            hasTranslationJob = false;
+        }
 
+        previousValidationFrame.release();
+        previousMotionFrame.release();
+        latestCleanBackground.release();
+
+        stableFrameCount = 0;
+
+        lastTranslationSignature.clear();
+    };
+
+    auto GetDebugPreviewSize = [](int width, int height, float maxWidth, float maxHeight)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return ImVec2(0.0f, 0.0f);
+        }
+
+        float scaleX = maxWidth / static_cast<float>(width);
+        float scaleY = maxHeight / static_cast<float>(height);
+
+        float scale = std::min(1.0f, std::min(scaleX, scaleY));
+
+        return ImVec2(width * scale, height * scale);
+    };
+
+    availableWindows = WindowCapturer::EnumeratedWindows(window.GetHWND());
+
+    bool debugKeyPressed = false;
+
+    // Main
+    while (window.Update())
+    {
+
+        window.SetDebugMode(debugMode);
+        window.BeginFrame();
+
+        if (GetAsyncKeyState(VK_F3) & 0x8000)
+        {
+
+            if (!debugKeyPressed)
             {
-                std::lock_guard<std::mutex> lock(ocrMutex);
-            
-                latestTextRegions.clear();
-                latestOcrFrame.release();
 
-                hasNewOcrFrame = false;
-
-                ++ocrGeneration;
+                debugMode = !debugMode;
+                debugKeyPressed = true;
             }
+        }
+        else
+        {
 
+            debugKeyPressed = false;
+        }
+
+        // Capture control
+        ImGui::Begin("Capture Control", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+
+        bool desktopMode = captureMode == CaptureMode::DesktopLens;
+        bool applicationMode = captureMode == CaptureMode::ApplicationWindow;
+
+        if (ImGui::RadioButton("Desktop Lens", desktopMode))
+        {
+
+            if (!dxgiInitialized)
             {
-                std::lock_guard<std::mutex> lock(translationMutex);
 
-                pendingTranslationLines.clear();
-                latestTranslatedLines.clear();
+                if (desktopCapturer.Initialize(window.GetDevice()))
+                {
 
-                hasTranslationJob = false;
-            }
-
-            previousValidationFrame.release();
-            previousMotionFrame.release();
-            latestCleanBackground.release();
-
-            stableFrameCount = 0;
-
-            lastTranslationSignature.clear();
-
-        };
-
-
-        availableWindows = WindowCapturer::EnumeratedWindows(window.GetHWND());
-        
-        //Main
-        while (window.Update()) {
-
-            window.BeginFrame();
-
-            // Capture control
-            ImGui::Begin("Capture Control", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-
-            bool desktopMode = captureMode == CaptureMode::DesktopLens;
-            bool applicationMode = captureMode == CaptureMode::ApplicationWindow;
-
-            if (ImGui::RadioButton("Desktop Lens", desktopMode)) {
-
-                if (!dxgiInitialized) {
-
-                    if (desktopCapturer.Initialize(window.GetDevice())) {
-
-                        dxgiInitialized = true;
-
-                    } else {
-
-                        MessageBoxA(nullptr, "Failed to initialize DXGI Desktop Duplication.", "LensTranslate", MB_OK | MB_ICONERROR);
-                    }
+                    dxgiInitialized = true;
                 }
+                else
+                {
 
-                if (dxgiInitialized) {
-
-                    captureMode = CaptureMode::DesktopLens;
-                    // Excluded from capture
-                    window.SetCaptureExclusion(true);
-
-                    resetPipelineState();
+                    MessageBoxA(nullptr, "Failed to initialize DXGI Desktop Duplication.", "LensTranslate", MB_OK | MB_ICONERROR);
                 }
             }
 
-            ImGui::SameLine();
+            if (dxgiInitialized)
+            {
 
-            if (ImGui::RadioButton("Application Window", applicationMode)) {
+                captureMode = CaptureMode::DesktopLens;
+                // Excluded from capture
+                window.SetCaptureExclusion(true);
 
-                captureMode = CaptureMode::ApplicationWindow;
-                // Not need to exclude
-                window.SetCaptureExclusion(false);
+                resetPipelineState();
+            }
+        }
+
+        ImGui::SameLine();
+
+        if (ImGui::RadioButton("Application Window", applicationMode))
+        {
+
+            captureMode = CaptureMode::ApplicationWindow;
+            // Not need to exclude
+            window.SetCaptureExclusion(false);
+
+            resetPipelineState();
+        }
+
+        ImGui::Separator();
+
+        if (captureMode == CaptureMode::ApplicationWindow)
+        {
+
+            if (ImGui::Button("Refresh applications"))
+            {
+
+                availableWindows = WindowCapturer::EnumeratedWindows(window.GetHWND());
+
+                selectedWindowIndex = -1;
+
+                applicationCapturer.ClearTarget();
 
                 resetPipelineState();
             }
 
             ImGui::Separator();
 
-            if (captureMode == CaptureMode::ApplicationWindow) {
+            const char *previewText = "Select application...";
 
-                if (ImGui::Button("Refresh applications")) {
+            if (selectedWindowIndex >= 0 && selectedWindowIndex < static_cast<int>(availableWindows.size()))
+            {
 
-                    availableWindows = WindowCapturer::EnumeratedWindows(window.GetHWND());
-
-                    selectedWindowIndex = -1;
-
-                    applicationCapturer.ClearTarget();
-
-                    resetPipelineState();
-                }
-                
-                ImGui::Separator();
-
-
-                const char* previewText = "Select application...";
-
-                if (selectedWindowIndex >= 0 && selectedWindowIndex < static_cast<int>(availableWindows.size())) {
-
-                    previewText = availableWindows[selectedWindowIndex].title.c_str();
-                }
-
-                if (ImGui::BeginCombo("Application", previewText)) {
-
-                    for (int i = 0; i < static_cast<int>(availableWindows.size()); ++i) {
-
-                        bool selected = i == selectedWindowIndex;
-
-                        if (ImGui::Selectable(availableWindows[i].title.c_str(), selected)) {
-
-                            selectedWindowIndex = i;
-
-                            applicationCapturer.SetTargetWindow(availableWindows[i].hwnd);
-
-                            resetPipelineState();
-                        }                   
-
-                        if (selected) {
-                            ImGui::SetItemDefaultFocus();
-                        }
-                    }
-
-                    ImGui::EndCombo();
-                }
-
-                if (applicationCapturer.IsTargetValid()) {
-
-                    ImGui::Text("Status: capturing application");
-
-                } else {
-
-                    ImGui::TextDisabled("Status: select an application");
-                }
+                previewText = availableWindows[selectedWindowIndex].title.c_str();
             }
 
-            ImGui::End();
-            
+            // Debug checkbox
+            ImGui::Separator();
 
-            bool lensMoving = false;
+            ImGui::Checkbox("Debug Mode", &debugMode);
 
-            // DESKTOP LENS
-            if (captureMode == CaptureMode::DesktopLens) {
+            ImGui::SameLine();
 
-                //UI
-                ImGui::SetNextWindowPos(capturePos, ImGuiCond_FirstUseEver);
-                ImGui::SetNextWindowSize(captureSize, ImGuiCond_FirstUseEver);
-                
-                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.2f));
-                
-                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
-                
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+            ImGui::TextDisabled("[F3]");
 
-                ImGui::Begin("Lens", nullptr, ImGuiWindowFlags_NoSavedSettings);
-                
-                ImGui::Dummy(ImVec2(200.0f, 100.0f));
-                
-                //Remove Frame On Move
-                capturePos = ImGui::GetWindowPos();
-                captureSize = ImGui::GetWindowSize();
-                
-                static ImVec2 previousCapturePos = capturePos;
-                static ImVec2 previousCaptureSize = captureSize;
-                
-                bool lensChanged = 
-                    std::abs(capturePos.x - previousCapturePos.x) > 0.1f ||
-                    std::abs(capturePos.y - previousCapturePos.y) > 0.1f ||
-                    std::abs(captureSize.x - previousCaptureSize.x) > 0.1f ||
-                    std::abs(captureSize.y - previousCaptureSize.y) > 0.1f;
+            if (ImGui::BeginCombo("Application", previewText))
+            {
 
-                lensMoving = lensChanged;
-            
-                if (lensChanged) {
+                for (int i = 0; i < static_cast<int>(availableWindows.size()); ++i)
+                {
 
+                    bool selected = i == selectedWindowIndex;
+
+                    if (ImGui::Selectable(availableWindows[i].title.c_str(), selected))
                     {
-                        std::lock_guard<std::mutex> lock(ocrMutex);
-                    
-                        latestTextRegions.clear();
-                    
-                        ++ocrGeneration;
+
+                        selectedWindowIndex = i;
+
+                        applicationCapturer.SetTargetWindow(availableWindows[i].hwnd);
+
+                        resetPipelineState();
                     }
+
+                    if (selected)
+                    {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+
+                ImGui::EndCombo();
+            }
+
+            if (applicationCapturer.IsTargetValid())
+            {
+
+                ImGui::Text("Status: capturing application");
+            }
+            else
+            {
+
+                ImGui::TextDisabled("Status: select an application");
+            }
+        }
+
+        ImGui::End();
+
+        bool lensMoving = false;
+
+        // DESKTOP LENS
+        if (captureMode == CaptureMode::DesktopLens)
+        {
+
+            // UI
+            ImGui::SetNextWindowPos(capturePos, ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(captureSize, ImGuiCond_FirstUseEver);
+
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.2f));
+
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+
+            ImGui::Begin("Lens", nullptr, ImGuiWindowFlags_NoSavedSettings);
+
+            ImGui::Dummy(ImVec2(200.0f, 100.0f));
+
+            // Remove Frame On Move
+            capturePos = ImGui::GetWindowPos();
+            captureSize = ImGui::GetWindowSize();
+
+            static ImVec2 previousCapturePos = capturePos;
+            static ImVec2 previousCaptureSize = captureSize;
+
+            bool lensChanged =
+                std::abs(capturePos.x - previousCapturePos.x) > 0.1f ||
+                std::abs(capturePos.y - previousCapturePos.y) > 0.1f ||
+                std::abs(captureSize.x - previousCaptureSize.x) > 0.1f ||
+                std::abs(captureSize.y - previousCaptureSize.y) > 0.1f;
+
+            lensMoving = lensChanged;
+
+            if (lensChanged)
+            {
+
+                {
+                    std::lock_guard<std::mutex> lock(ocrMutex);
+
+                    latestTextRegions.clear();
+
+                    ++ocrGeneration;
+                }
 
                 lastTranslationSignature.clear();
             }
-            
+
             previousCapturePos = capturePos;
             previousCaptureSize = captureSize;
-            
-            
+
             ImGui::End();
-            
+
             ImGui::PopStyleVar();
             ImGui::PopStyleColor(2);
         }
-        
+
         // Capture source
         cv::Mat croppedFrame;
 
         bool frameCaptured = false;
 
-        if (captureMode == CaptureMode::DesktopLens) {
-            
-            if (dxgiInitialized && desktopCapturer.AcquireNextFrame(currentFrame)) {
+        if (captureMode == CaptureMode::DesktopLens)
+        {
+
+            if (dxgiInitialized && desktopCapturer.AcquireNextFrame(currentFrame))
+            {
                 int rectX = std::max(0, static_cast<int>(capturePos.x));
                 int rectY = std::max(0, static_cast<int>(capturePos.y));
                 int rectW = std::min(static_cast<int>(captureSize.x), currentFrame.cols - rectX);
                 int rectH = std::min(static_cast<int>(captureSize.y), currentFrame.rows - rectY);
 
-                if (rectW > 0 && rectH > 0 && !currentFrame.empty()) {
+                if (rectW > 0 && rectH > 0 && !currentFrame.empty())
+                {
                     cv::Rect roi(rectX, rectY, rectW, rectH);
-                        
+
                     croppedFrame = currentFrame(roi).clone();
 
                     frameCaptured = true;
                 }
             }
-        } else {
+        }
+        else
+        {
 
             // Window Mode
             RECT targetRect{};
 
-            if (applicationCapturer.Capture(croppedFrame) && applicationCapturer.GetClientScreenRect(targetRect)) {
+            if (applicationCapturer.Capture(croppedFrame) && applicationCapturer.GetClientScreenRect(targetRect))
+            {
 
                 capturePos = ImVec2(static_cast<float>(targetRect.left), static_cast<float>(targetRect.top));
                 captureSize = ImVec2(static_cast<float>(targetRect.right - targetRect.left), static_cast<float>(targetRect.bottom - targetRect.top));
-                
+
                 frameCaptured = !croppedFrame.empty();
             }
         }
-        
-        
-        if (frameCaptured && !croppedFrame.empty()) {
-            
+
+        if (frameCaptured && !croppedFrame.empty())
+        {
+
             cv::Mat grayFrame;
 
-            if (croppedFrame.channels() == 4) {
+            if (croppedFrame.channels() == 4)
+            {
                 cv::cvtColor(croppedFrame, grayFrame, cv::COLOR_BGRA2GRAY);
-            } else {
+            }
+            else
+            {
                 cv::cvtColor(croppedFrame, grayFrame, cv::COLOR_BGR2GRAY);
             }
             cv::Mat smallFrame;
@@ -487,9 +557,10 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
             bool sceneMoving = false;
 
-            if (!previousMotionFrame.empty() && previousMotionFrame.size() == smallFrame.size()) {
+            if (!previousMotionFrame.empty() && previousMotionFrame.size() == smallFrame.size())
+            {
                 cv::Mat diff;
-                
+
                 cv::absdiff(previousMotionFrame, smallFrame, diff);
 
                 cv::threshold(diff, diff, PIXEL_DIFF_THRESHOLD, 255, cv::THRESH_BINARY);
@@ -497,14 +568,16 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                 double changedRatio =
                     static_cast<double>(cv::countNonZero(diff)) / static_cast<double>(diff.total());
 
-                if (changedRatio > MOTION_RATIO_THRESHOLD) {
+                if (changedRatio > MOTION_RATIO_THRESHOLD)
+                {
                     sceneMoving = true;
                 }
             }
 
             smallFrame.copyTo(previousMotionFrame);
 
-            if (sceneMoving) {
+            if (sceneMoving)
+            {
                 stableFrameCount = 0;
 
                 {
@@ -515,18 +588,19 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                     hasNewOcrFrame = false;
 
                     ++ocrGeneration;
-
                 }
 
                 lastTranslationSignature = "";
-
-            } else {
+            }
+            else
+            {
                 ++stableFrameCount;
             }
-            
+
             bool sceneStable = stableFrameCount >= REQUIRED_STABLE_FRAMES;
 
-            if (!lensMoving && sceneStable) {
+            if (!lensMoving && sceneStable)
+            {
                 {
                     std::lock_guard<std::mutex> lock(ocrMutex);
 
@@ -535,7 +609,6 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                     latestFrameGeneration = ocrGeneration;
 
                     hasNewOcrFrame = true;
-
                 }
 
                 ocrCV.notify_one();
@@ -549,16 +622,18 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             }
 
             std::vector<TextLine> textLines = TextLineBuilder::BuildLines(textRegions);
-            
+
             std::string translationSignature;
 
-            for (const auto& line : textLines) {
+            for (const auto &line : textLines)
+            {
 
                 translationSignature += line.originalText;
                 translationSignature += "|";
             }
 
-            if (!textLines.empty() && translationSignature != lastTranslationSignature) {
+            if (!textLines.empty() && translationSignature != lastTranslationSignature)
+            {
 
                 std::uint64_t currentGeneration;
 
@@ -568,7 +643,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                 }
 
                 {
-                    std::lock_guard<std::mutex> lock (translationMutex);
+                    std::lock_guard<std::mutex> lock(translationMutex);
                     pendingTranslationLines = textLines;
 
                     translationJobGeneration = currentGeneration;
@@ -579,9 +654,10 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
                 lastTranslationSignature = translationSignature;
 
                 translationCV.notify_one();
+            }
+            else if (textLines.empty())
+            {
 
-            } else if (textLines.empty()) {
-                
                 lastTranslationSignature = "";
 
                 std::lock_guard<std::mutex> lock(translationMutex);
@@ -592,19 +668,21 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
             if (!sceneMoving &&
                 !previousValidationFrame.empty() &&
-                previousValidationFrame.size() == croppedFrame.size()) {
-                    
-                for (const auto& region : textRegions) {
+                previousValidationFrame.size() == croppedFrame.size())
+            {
 
-                    const cv::Rect& box = region.box;
-                    cv::Rect safeBox = box & cv::Rect(0,0, croppedFrame.cols, croppedFrame.rows);
-                    
-                    if (safeBox.width <= 0 || safeBox.height <= 0 ) {
-                        
+                for (const auto &region : textRegions)
+                {
+
+                    const cv::Rect &box = region.box;
+                    cv::Rect safeBox = box & cv::Rect(0, 0, croppedFrame.cols, croppedFrame.rows);
+
+                    if (safeBox.width <= 0 || safeBox.height <= 0)
+                    {
+
                         continue;
-
                     }
-                    
+
                     cv::Mat oldRegion = previousValidationFrame(safeBox);
 
                     cv::Mat newRegion = croppedFrame(safeBox);
@@ -615,17 +693,18 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
                     cv::Scalar meanDiff = cv::mean(diff);
 
-                    double difference = (meanDiff[0] +meanDiff[1] +meanDiff[2]) / 3.0f;
+                    double difference = (meanDiff[0] + meanDiff[1] + meanDiff[2]) / 3.0f;
 
-                    if (difference >15.0) {
+                    if (difference > 15.0)
+                    {
                         textRegionChanged = true;
                         break;
                     }
                 }
-
             }
 
-            if (textRegionChanged) {
+            if (textRegionChanged)
+            {
                 {
                     std::lock_guard<std::mutex> lock(ocrMutex);
 
@@ -643,178 +722,223 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
             textBoxes.reserve(textRegions.size());
 
-            for (const auto& region : textRegions) {
+            for (const auto &region : textRegions)
+            {
                 textBoxes.push_back(region.box);
             }
 
             cv::Mat textMask = TextMaskGenerator::GenerateMask(croppedFrame, textBoxes);
-            
+
             cv::Mat cleanBackground;
 
-            if (!textMask.empty() && cv::countNonZero(textMask) > 0) {
+            if (!textMask.empty() && cv::countNonZero(textMask) > 0)
+            {
 
                 BackgroundReconstructor::ProcessFrame(croppedFrame, textMask, cleanBackground, InpaintMethod::Telea);
 
                 cleanBackground.copyTo(latestCleanBackground);
-
-            } else {
-                if (croppedFrame.channels() == 4) {
+            }
+            else
+            {
+                if (croppedFrame.channels() == 4)
+                {
                     cv::cvtColor(croppedFrame, cleanBackground, cv::COLOR_BGRA2BGR);
-                } else {
+                }
+                else
+                {
                     cleanBackground = croppedFrame.clone();
                 }
             }
 
             cv::Mat maskPreview;
 
-            if (!textMask.empty()) {
+            if (!textMask.empty())
+            {
                 cv::cvtColor(textMask, maskPreview, cv::COLOR_GRAY2BGRA);
 
                 TextureUtils::LoadTextureFromMat(window.GetDevice(), maskPreview, &maskTextureSRV, maskWidth, maskHeight);
             }
 
-            if (!cleanBackground.empty()) {
-                
+            if (!cleanBackground.empty())
+            {
+
                 TextureUtils::LoadTextureFromMat(window.GetDevice(), cleanBackground, &cleanTextureSRV, cleanWidth, cleanHeight);
             }
 
             croppedFrame.copyTo(previousValidationFrame);
 
-            for (const auto& box : textBoxes) {
-                cv::Rect safeBox = box & cv::Rect(0,0, croppedFrame.cols, croppedFrame.rows);
-                    
-                if (safeBox.width > 0 && safeBox.height > 0 ) {
+            for (const auto &box : textBoxes)
+            {
+                cv::Rect safeBox = box & cv::Rect(0, 0, croppedFrame.cols, croppedFrame.rows);
+
+                if (safeBox.width > 0 && safeBox.height > 0)
+                {
                     cv::rectangle(croppedFrame, box, cv::Scalar(0, 255, 0, 255), 2);
                 }
-                        
             }
-        
 
             TextureUtils::LoadTextureFromMat(window.GetDevice(), croppedFrame, &screenTextureSRV, texWidth, texHeight);
         }
 
-                // Overlay lines
-                std::vector<TextLine> overlayLines;
-                {
-                    std::lock_guard<std::mutex> lock(translationMutex);
-                    overlayLines = latestTranslatedLines;
-                }
-
-                
-                bool renderOverlay = false;
-
-                if (captureMode == CaptureMode::DesktopLens) {
-                    
-                    renderOverlay = true;
-                
-                } else {
-
-                    renderOverlay = applicationCapturer.IsTargetValid();
-                }
-
-                if (renderOverlay) {
-                    
-                    AdaptiveTextRenderer::Render(cleanTextureSRV, cleanWidth, cleanHeight, latestCleanBackground, capturePos, overlayLines);
-                }
-        
-        ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::Text("OCR");
-        
-        std::vector<TextRegion> displayRegions;
-        {
-            std::lock_guard<std::mutex> lock(ocrMutex);
-
-            displayRegions = latestTextRegions;
-        }
-
-        ImGui::Separator();
-
-        ImGui::Text("Detected text:");
-
-        if (displayRegions.empty()) {
-
-            ImGui::TextDisabled("No text detected");
-        } else {
-
-            for (const auto& region : displayRegions) {
-
-                ImGui::Text("%s [%.1f%%]", region.text.c_str(), region.confidence);
-            }
-        }
-        
-        // Test screen
-        if (screenTextureSRV) {
-            ImGui::Text("Source Frame: %d x %d px", texWidth, texHeight);
-
-            ImGui::Image ((void*)screenTextureSRV, ImVec2(static_cast<float>(texWidth), static_cast<float>(texHeight)));
-
-        } else {
-            ImGui::Text("Waiting for display texture...");
-        }
-
-        // Mask
-        if (maskTextureSRV) {
-            ImGui::Separator();
-
-            ImGui::Text("Binary Text Mask");
-
-            ImGui::Image((void*)maskTextureSRV, ImVec2(static_cast<float>(maskWidth), static_cast<float>(maskHeight)));
-        }
-
-        //Background
-        if (cleanTextureSRV) {
-            ImGui::Separator();
-
-            ImGui::Text("Reconstructed Background - Telea");
-
-            ImGui::Image((void*)cleanTextureSRV, ImVec2(static_cast<float>(cleanWidth), static_cast<float>(cleanHeight)));
-        }
-
-        // Translation
-        std::vector<TextLine> displayTranslation;
-
+        // Overlay lines
+        std::vector<TextLine> overlayLines;
         {
             std::lock_guard<std::mutex> lock(translationMutex);
-            displayTranslation = latestTranslatedLines;
+            overlayLines = latestTranslatedLines;
         }
 
-        ImGui::Separator();
+        bool renderOverlay = false;
 
-        ImGui::Text("Translation:");
+        if (captureMode == CaptureMode::DesktopLens)
+        {
 
-        if (displayTranslation.empty()) {
+            renderOverlay = true;
+        }
+        else
+        {
 
-            ImGui::TextDisabled("Waiting for translation...");
+            renderOverlay = applicationCapturer.IsTargetValid();
+        }
 
-        } else {
-            
-            for (const auto& line : displayTranslation) {
+        if (renderOverlay)
+        {
 
-                ImGui::TextWrapped("%s -> %s", line.originalText.c_str(), line.translatedText.c_str());
+            AdaptiveTextRenderer::Render(cleanTextureSRV, cleanWidth, cleanHeight, latestCleanBackground, capturePos, overlayLines);
+        }
+
+        if (debugMode)
+        {
+            if (captureMode == CaptureMode::ApplicationWindow)
+            {
+                ImGui::SetNextWindowSize(ImVec2(500.0f, 650.0f), ImGuiCond_FirstUseEver);
             }
-        }
+            else
+            {
 
-        // Final frame test
-        if (cleanTextureSRV) {
+                ImGui::SetNextWindowSize(ImVec2(700.0f, 700.0f), ImGuiCond_FirstUseEver);
+            }
+
+            ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+            ImGui::Text("OCR");
+
+            std::vector<TextRegion> displayRegions;
+            {
+                std::lock_guard<std::mutex> lock(ocrMutex);
+
+                displayRegions = latestTextRegions;
+            }
 
             ImGui::Separator();
 
-            ImGui::Text("Final Result");
+            ImGui::Text("Detected text: %d", static_cast<int>(displayRegions.size()));
 
-            ImVec2 finalSize(static_cast<float>(cleanWidth), static_cast<float>(cleanHeight));
+            ImGui::BeginChild("DetectedTextScroll", ImVec2(0.0f, 120.0f), true, ImGuiWindowFlags_AlwaysHorizontalScrollbar);
 
-            // Restored back
-            ImGui::Image((void*)cleanTextureSRV, finalSize);
+            if (displayRegions.empty())
+            {
 
-            // Cords
-            ImVec2 imagePos = ImGui::GetItemRectMin();
+                ImGui::TextDisabled("No text detected");
+            }
+            else
+            {
 
-            // Translate over the back
-            AdaptiveTextRenderer::RenderPreviewText(latestCleanBackground, imagePos, finalSize, cleanWidth, cleanHeight, overlayLines);
+                for (const auto &region : displayRegions)
+                {
+
+                    ImGui::Text("%s [%.1f%%]", region.text.c_str(), region.confidence);
+                }
+            }
+
+            ImGui::EndChild();
+
+            // Test screen
+            if (screenTextureSRV)
+            {
+                ImGui::Text("Source Frame: %d x %d px", texWidth, texHeight);
+
+                ImVec2 sourcePreviewSize = GetDebugPreviewSize(texWidth, texHeight, 420.0f, 240.0f);
+                ImGui::Image((void *)screenTextureSRV, sourcePreviewSize);
+            }
+            else
+            {
+                ImGui::Text("Waiting for display texture...");
+            }
+
+            // Mask
+            if (maskTextureSRV)
+            {
+                ImGui::Separator();
+
+                ImGui::Text("Binary Text Mask");
+
+                ImVec2 maskPreviewSize = GetDebugPreviewSize(maskWidth, maskHeight, 420.0f, 240.0f);
+                ImGui::Image((void *)screenTextureSRV, maskPreviewSize);
+
+                // Background
+                if (cleanTextureSRV)
+                {
+                    ImGui::Separator();
+
+                    ImGui::Text("Reconstructed Background - Telea");
+
+                    ImVec2 backgroundPreviewSize = GetDebugPreviewSize(cleanWidth, cleanHeight, 420.0f, 240.0f);
+                    ImGui::Image((void *)cleanTextureSRV, backgroundPreviewSize);
+                }
+
+                // Translation
+                std::vector<TextLine> displayTranslation;
+
+                {
+                    std::lock_guard<std::mutex> lock(translationMutex);
+                    displayTranslation = latestTranslatedLines;
+                }
+
+                ImGui::Separator();
+
+                ImGui::Text("Translation: %d", static_cast<int>(displayTranslation.size()));
+
+                ImGui::BeginChild("TranslationScroll", ImVec2(0.0f, 120.0f), true);
+
+                if (displayTranslation.empty())
+                {
+
+                    ImGui::TextDisabled("Waiting for translation...");
+                }
+                else
+                {
+
+                    for (const auto &line : displayTranslation)
+                    {
+
+                        ImGui::TextWrapped("%s -> %s", line.originalText.c_str(), line.translatedText.c_str());
+
+                        ImGui::Separator();
+                    }
+                }
+
+                ImGui::EndChild();
+
+                // Final frame test
+                if (cleanTextureSRV)
+                {
+
+                    ImGui::Separator();
+
+                    ImGui::Text("Final Result");
+
+                    ImVec2 finalSize(static_cast<float>(cleanWidth), static_cast<float>(cleanHeight));
+                    ImGui::Image((void *)cleanTextureSRV, finalSize);
+
+                    // Cords
+                    ImVec2 imagePos = ImGui::GetItemRectMin();
+
+                    // Translate over the back
+                    AdaptiveTextRenderer::RenderPreviewText(latestCleanBackground, imagePos, finalSize, cleanWidth, cleanHeight, overlayLines);
+                }
+            }
+
+            ImGui::End();
         }
-
-        ImGui::End();
-
         window.EndFrame();
     }
 
@@ -824,19 +948,23 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     translationRunning = false;
     translationCV.notify_all();
 
-    if (ocrThread.joinable()) {
+    if (ocrThread.joinable())
+    {
         ocrThread.join();
     }
 
-    if (screenTextureSRV) {
+    if (screenTextureSRV)
+    {
         screenTextureSRV->Release();
     }
 
-    if (maskTextureSRV) {
+    if (maskTextureSRV)
+    {
         maskTextureSRV->Release();
     }
 
-    if (translationThread.joinable()) {
+    if (translationThread.joinable())
+    {
         translationThread.join();
     }
 
