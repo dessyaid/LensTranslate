@@ -40,7 +40,6 @@ bool OverlayWindow::Initialize(HINSTANCE hInstance, int width, int height) {
     DwmExtendFrameIntoClientArea(m_hWnd, &margins);
 
     SetLayeredWindowAttributes(m_hWnd, RGB(0,0,0), 0, LWA_COLORKEY);
-    SetWindowDisplayAffinity(m_hWnd, WDA_EXCLUDEFROMCAPTURE);
 
     if (!CreateDeviceD3D()) {
         Shutdown();
@@ -74,6 +73,18 @@ bool OverlayWindow::Initialize(HINSTANCE hInstance, int width, int height) {
     ImGui_ImplDX11_Init(m_pd3dDevice, m_pd3dDeviceContext);
 
     return true;
+}
+
+
+void OverlayWindow::SetCaptureExclusion(bool enabled) {
+
+    if (!m_hWnd) {
+        return;
+    }
+
+    DWORD affinity = enabled ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+
+    SetWindowDisplayAffinity(m_hWnd, affinity);
 }
 
 bool OverlayWindow::Update() {

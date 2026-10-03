@@ -22,6 +22,10 @@ public:
 
     ID3D11Device* GetDevice() const {return m_pd3dDevice;}
 
+    HWND GetHWND() const {return m_hWnd;}
+
+    void SetCaptureExclusion(bool enabled);
+
 private:
     bool CreateDeviceD3D();
     void CleanupDeviceD3D();
