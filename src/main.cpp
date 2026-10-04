@@ -922,12 +922,12 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         {
             if (captureMode == CaptureMode::ApplicationWindow)
             {
-                ImGui::SetNextWindowSize(ImVec2(500.0f, 650.0f), ImGuiCond_FirstUseEver);
+                ImGui::SetNextWindowSize(ImVec2(500.0f, 650.0f), ImGuiCond_Always);
             }
             else
             {
 
-                ImGui::SetNextWindowSize(ImVec2(700.0f, 700.0f), ImGuiCond_FirstUseEver);
+                ImGui::SetNextWindowSize(ImVec2(700.0f, 700.0f), ImGuiCond_Always);
             }
 
             ImGui::Begin("Translator Panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
