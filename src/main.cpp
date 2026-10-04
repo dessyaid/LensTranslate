@@ -30,6 +30,105 @@ enum class CaptureMode
     ApplicationWindow
 };
 
+static bool DecodeNextUtf8(const std::string &text, size_t &index, uint32_t &codepoint)
+{
+
+    if (index >= text.size())
+    {
+        return false;
+    }
+
+    unsigned char c = static_cast<unsigned char>(text[index]);
+
+    // ASCII
+    if (c < 0x80)
+    {
+        codepoint = c;
+        ++index;
+        return true;
+    }
+
+    // 2-byte UTF-8
+    if ((c & 0xE0) == 0xC0 && index + 1 < text.size())
+    {
+        codepoint = ((c & 0x1F) << 6) | (static_cast<unsigned char>(text[index + 1]) & 0x3F);
+
+        index += 2;
+        return true;
+    }
+
+    // 3-byte UTF-8
+    if ((c & 0xF0) == 0xE0 && index + 2 < text.size())
+    {
+
+        codepoint = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(text[index + 1]) & 0x3F) << 6) |
+                    (static_cast<unsigned char>(text[index + 2]) & 0x3F);
+
+        index += 3;
+        return true;
+    }
+
+    // 4-byte UTF-8
+    if ((c & 0xF8) == 0xF0 && index + 3 < text.size())
+    {
+
+        codepoint = ((c & 0x07) << 18) |
+                    ((static_cast<unsigned char>(text[index + 1]) & 0x3F) << 12) |
+                    ((static_cast<unsigned char>(text[index + 2]) & 0x3F) << 6) |
+                    (static_cast<unsigned char>(text[index + 3]) & 0x3F);
+
+        index += 4;
+        return true;
+    }
+
+    ++index;
+    return false;
+}
+
+static bool IsCyrillic(uint32_t codepoint)
+{
+    return (codepoint >= 0x0400 && codepoint <= 0x052F) ||
+           (codepoint >= 0x2DE0 && codepoint <= 0x2DFF) ||
+           (codepoint >= 0xA640 && codepoint <= 0xA69F);
+}
+
+static bool ShouldTranslateLine(const TextLine &line)
+{
+    constexpr float MIN_CONFIDENCE = 55.0f;
+
+    if (line.originalText.empty())
+        return false;
+
+    if (line.confidence < MIN_CONFIDENCE)
+        return false;
+
+    int latinLetters = 0;
+    int cyrillicLetters = 0;
+
+    size_t index = 0;
+
+    while (index < line.originalText.size())
+    {
+        uint32_t codepoint = 0;
+
+        if (!DecodeNextUtf8(line.originalText, index, codepoint))
+            continue;
+
+        if ((codepoint >= 'A' && codepoint <= 'Z') || (codepoint >= 'a' && codepoint <= 'z'))
+        {
+            ++latinLetters;
+        }
+        else if (IsCyrillic(codepoint))
+        {
+            ++cyrillicLetters;
+        }
+    }
+
+    // Translate only Latin 
+    return latinLetters >= 2 && latinLetters > cyrillicLetters;
+}
+
+
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
 
@@ -82,7 +181,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
     ImVec2 captureSize(400, 200);
 
     // English test
-    std::unique_ptr<ITextDetector> textDetector = std::make_unique<TesseractDetector>("D:/another/LensTranslate/build/Debug/tessdata", "eng");
+    std::unique_ptr<ITextDetector> textDetector = std::make_unique<TesseractDetector>("D:/another/LensTranslate/build/Debug/tessdata", "eng+rus+ukr");
 
     // Config Check
     if (!ConfigManager::Load("config/secrets.ini"))
@@ -623,16 +722,29 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
             std::vector<TextLine> textLines = TextLineBuilder::BuildLines(textRegions);
 
-            std::string translationSignature;
+            // Fast way filter
+            std::vector<TextLine> translatableLines;
+
+            translatableLines.reserve(textLines.size());
 
             for (const auto &line : textLines)
+            {
+                if (ShouldTranslateLine(line))
+                {
+                    translatableLines.push_back(line);
+                }
+            }
+
+            std::string translationSignature;
+
+            for (const auto &line : translatableLines)
             {
 
                 translationSignature += line.originalText;
                 translationSignature += "|";
             }
 
-            if (!textLines.empty() && translationSignature != lastTranslationSignature)
+            if (!translatableLines.empty() && translationSignature != lastTranslationSignature)
             {
 
                 std::uint64_t currentGeneration;
@@ -644,7 +756,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
                 {
                     std::lock_guard<std::mutex> lock(translationMutex);
-                    pendingTranslationLines = textLines;
+                    pendingTranslationLines = translatableLines;
 
                     translationJobGeneration = currentGeneration;
 
@@ -655,7 +767,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
                 translationCV.notify_one();
             }
-            else if (textLines.empty())
+            else if (translatableLines.empty())
             {
 
                 lastTranslationSignature = "";
@@ -720,9 +832,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
             std::vector<cv::Rect> textBoxes;
 
-            textBoxes.reserve(textRegions.size());
+            textBoxes.reserve(translatableLines.size());
 
-            for (const auto &region : textRegions)
+            for (const auto &region : translatableLines)
             {
                 textBoxes.push_back(region.box);
             }
