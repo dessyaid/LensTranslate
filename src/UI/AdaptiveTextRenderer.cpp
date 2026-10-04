@@ -127,7 +127,7 @@ void AdaptiveTextRenderer::Render(ID3D11ShaderResourceView *cleanTexture, int te
         // Height = 3 * box height to scales with detected
         float fontSize = FindFontSize(font, line.translatedText,
                                       static_cast<float>(box.width),
-                                      static_cast<float>(box.height) * 1.5f);
+                                      static_cast<float>(box.height) * 3);
 
         float availableWidth = std::max(1.0f, static_cast<float>(box.width) - padding * 2.0f);
 
