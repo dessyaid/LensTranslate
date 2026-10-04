@@ -623,19 +623,28 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         }
         else
         {
-
-            // Window Mode
             RECT targetRect{};
 
-            if (applicationCapturer.Capture(croppedFrame) && applicationCapturer.GetClientScreenRect(targetRect))
+            // Position follow the target window
+            if (applicationCapturer.GetClientScreenRect(targetRect))
             {
+                capturePos = ImVec2(
+                    static_cast<float>(targetRect.left),
+                    static_cast<float>(targetRect.top)
+                );
+                captureSize = ImVec2(
+                    static_cast<float>(targetRect.right - targetRect.left),
+                    static_cast<float>(targetRect.bottom - targetRect.top)
+                );
+            }
 
-                capturePos = ImVec2(static_cast<float>(targetRect.left), static_cast<float>(targetRect.top));
-                captureSize = ImVec2(static_cast<float>(targetRect.right - targetRect.left), static_cast<float>(targetRect.bottom - targetRect.top));
-
+            // Capture is independent from position tracking
+            if (applicationCapturer.Capture(croppedFrame))
+            {
                 frameCaptured = !croppedFrame.empty();
             }
         }
+
 
         if (frameCaptured && !croppedFrame.empty())
         {
@@ -903,13 +912,29 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
         if (captureMode == CaptureMode::DesktopLens)
         {
-
             renderOverlay = true;
         }
         else
         {
+            HWND targetWindow    = applicationCapturer.GetTargetWindow();
+            HWND foregroundWindow = GetForegroundWindow();
 
-            renderOverlay = applicationCapturer.IsTargetValid();
+            bool targetIsForeground = false;
+
+            if (targetWindow != nullptr && foregroundWindow != nullptr)
+            {
+                HWND targetRoot     = GetAncestor(targetWindow,    GA_ROOT);
+                HWND foregroundRoot = GetAncestor(foregroundWindow, GA_ROOT);
+
+                targetIsForeground = targetRoot == foregroundRoot;
+            }
+
+            // Allow the overlay to stay visible
+            bool lensTranslateIsForeground = foregroundWindow == window.GetHWND();
+
+            renderOverlay =
+                applicationCapturer.IsTargetValid() &&
+                (targetIsForeground || lensTranslateIsForeground);
         }
 
         if (renderOverlay)
